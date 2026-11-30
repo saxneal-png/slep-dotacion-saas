@@ -45,6 +45,8 @@ export interface BrechaPieAsistentesPaeColegio {
   horasLibresDisponibles: number;
   saldoHoras: number;
   profesionalesCount: number;
+  horasTecnicosDiferencialesPie: number;
+  tecnicosDiferencialesPieCount: number;
 }
 
 export interface BrechaParvulariaColegio {
@@ -127,6 +129,18 @@ export function esAsistenteProfesionalPaeValido(a: AsistenteEducacion): boolean 
   }
   const est = (a.estamento || '').toUpperCase();
   return est === 'PROFESIONAL' || RX_CARGO_CLINICO_PAE.test(a.cargoFuncion || '');
+}
+
+export function esTecnicoDiferencialPie(a: AsistenteEducacion): boolean {
+  const hPie = (Number(a.horasPieIndefinido) || 0) + (Number(a.horasPiePlazoFijo) || 0);
+  if (hPie <= 0) return false;
+  if (esAsistenteProfesionalPaeValido(a)) return false;
+  const est = (a.estamento || '').toUpperCase();
+  const textoCargo = `${a.cargoFuncion || ''} ${a.descripcionFuncionGdp || ''}`;
+  return (
+    est === 'TECNICO' ||
+    /\bt[eé]c(?:nico|nica|\.)\b|asistente\s+(?:de\s+)?(?:aula|diferencial|educaci[oó]n\s+especial)/i.test(textoCargo)
+  );
 }
 
 function esTecnicoParvuloAsistente(a: AsistenteEducacion): boolean {
@@ -396,6 +410,15 @@ function calcularBrechaPieColegio(
     paeHorasLibresDisponibles += Math.max(0, hPie - horasAsig);
   }
 
+  let horasTecnicosDiferencialesPie = 0;
+  let tecnicosDiferencialesPieCount = 0;
+  for (const a of asistentesColegio) {
+    if (!esTecnicoDiferencialPie(a)) continue;
+    const hPie = (Number(a.horasPieIndefinido) || 0) + (Number(a.horasPiePlazoFijo) || 0);
+    horasTecnicosDiferencialesPie += hPie;
+    tecnicosDiferencialesPieCount++;
+  }
+
   return {
     pieDocentes: {
       cursosConPie,
@@ -416,7 +439,9 @@ function calcularBrechaPieColegio(
       horasContratadas: round2(paeHorasContratadas),
       horasLibresDisponibles: round2(paeHorasLibresDisponibles),
       saldoHoras: round2(paeHorasContratadas - paeHorasDemanda),
-      profesionalesCount: paeCount
+      profesionalesCount: paeCount,
+      horasTecnicosDiferencialesPie: round2(horasTecnicosDiferencialesPie),
+      tecnicosDiferencialesPieCount
     }
   };
 }
@@ -587,7 +612,9 @@ export function calcularBrechasPieParvulariaTerritorio(params: {
     horasContratadas: 0,
     horasLibresDisponibles: 0,
     saldoHoras: 0,
-    profesionalesCount: 0
+    profesionalesCount: 0,
+    horasTecnicosDiferencialesPie: 0,
+    tecnicosDiferencialesPieCount: 0
   };
   const totParv: BrechaParvulariaColegio = {
     cursosParvularia: 0,
@@ -676,6 +703,10 @@ export function calcularBrechasPieParvulariaTerritorio(params: {
     totPieAsis.horasLibresDisponibles = round2(totPieAsis.horasLibresDisponibles + pieAsistentes.horasLibresDisponibles);
     totPieAsis.saldoHoras = round2(totPieAsis.saldoHoras + pieAsistentes.saldoHoras);
     totPieAsis.profesionalesCount += pieAsistentes.profesionalesCount;
+    totPieAsis.horasTecnicosDiferencialesPie = round2(
+      totPieAsis.horasTecnicosDiferencialesPie + pieAsistentes.horasTecnicosDiferencialesPie
+    );
+    totPieAsis.tecnicosDiferencialesPieCount += pieAsistentes.tecnicosDiferencialesPieCount;
 
     totParv.cursosParvularia += parvularia.cursosParvularia;
     totParv.matriculaParvularia += parvularia.matriculaParvularia;

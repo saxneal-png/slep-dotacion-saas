@@ -202,7 +202,9 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
       'Horas PAE Contratadas (h)': c.pieAsistentes.horasContratadas,
       'Horas Libres PAE (h)': c.pieAsistentes.horasLibresDisponibles,
       'Saldo Contrato vs Demanda (h)': c.pieAsistentes.saldoHoras,
-      'N° Profesionales PAE': c.pieAsistentes.profesionalesCount
+      'N° Profesionales PAE': c.pieAsistentes.profesionalesCount,
+      'Horas Técnico Diferencial PIE (h)': c.pieAsistentes.horasTecnicosDiferencialesPie,
+      'N° Técnicos Diferenciales PIE': c.pieAsistentes.tecnicosDiferencialesPieCount
     }));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rowsPae), 'PIE_Asistentes_PAE');
 
@@ -323,6 +325,8 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
                 </h3>
                 <p className="text-[10px] text-slate-500">
                   {totalesVista.pieAsistentes.profesionalesCount} profesionales (Fono, Psic, TO, TS)
+                  {totalesVista.pieAsistentes.horasTecnicosDiferencialesPie > 0 &&
+                    ` · Téc. Dif. PIE: ${fmtNum(totalesVista.pieAsistentes.horasTecnicosDiferencialesPie)}h (${totalesVista.pieAsistentes.tecnicosDiferencialesPieCount})`}
                 </p>
               </div>
             </div>
@@ -555,6 +559,12 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
                     <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">PAE Cto / Req.</th>
                     <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">PAE x Cubrir</th>
                     <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">PAE Libres</th>
+                    <th
+                      className="px-3 py-3 text-center bg-slate-100/80 text-slate-700 cursor-help"
+                      title="Horas cronológicas de Técnicos y Asistentes Diferenciales contratados con fondos PIE (solo informativo; no cubren horas PAE según Ord. N° 2622/2026)."
+                    >
+                      Téc. Dif. PIE
+                    </th>
                   </>
                 )}
 
@@ -566,6 +576,12 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
                     <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">Asignado (h)</th>
                     <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">Falta Cubrir</th>
                     <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">PAE Libres</th>
+                    <th
+                      className="px-3 py-3 text-center bg-slate-100/80 text-slate-700 cursor-help"
+                      title="Horas cronológicas de Técnicos y Asistentes Diferenciales contratados con fondos PIE (solo informativo; no cubren horas PAE según Ord. N° 2622/2026)."
+                    >
+                      Téc. Dif. PIE
+                    </th>
                   </>
                 )}
 
@@ -729,6 +745,18 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
                               <span className="text-slate-400">0</span>
                             )}
                           </td>
+                          <td className="px-3 py-2.5 text-center bg-slate-50/60">
+                            {item.pieAsistentes.horasTecnicosDiferencialesPie > 0 ? (
+                              <span
+                                className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[11px] border border-slate-200 cursor-help"
+                                title={`${item.pieAsistentes.tecnicosDiferencialesPieCount} Técnico(s)/Asistente(s) Diferencial(es) financiado(s) con PIE (no cubre horas PAE).`}
+                              >
+                                {fmtNum(item.pieAsistentes.horasTecnicosDiferencialesPie)}h
+                              </span>
+                            ) : (
+                              <span className="text-slate-300">-</span>
+                            )}
+                          </td>
                         </>
                       )}
 
@@ -764,6 +792,18 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
                               </span>
                             ) : (
                               <span className="text-slate-400">0</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center bg-slate-50/60">
+                            {item.pieAsistentes.horasTecnicosDiferencialesPie > 0 ? (
+                              <span
+                                className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold text-[11px] border border-slate-200 cursor-help"
+                                title={`${item.pieAsistentes.tecnicosDiferencialesPieCount} Técnico(s)/Asistente(s) Diferencial(es) financiado(s) con PIE (no cubre horas PAE).`}
+                              >
+                                {fmtNum(item.pieAsistentes.horasTecnicosDiferencialesPie)}h ({item.pieAsistentes.tecnicosDiferencialesPieCount})
+                              </span>
+                            ) : (
+                              <span className="text-slate-300">-</span>
                             )}
                           </td>
                         </>

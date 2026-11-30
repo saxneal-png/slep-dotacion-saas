@@ -219,6 +219,9 @@ describe('Servicio Territorial de Brechas PIE (Docentes / Asistentes PAE) y Educ
     expect(c.pieAsistentes.horasAsignadas).toBe(4);
     expect(c.pieAsistentes.horasPorCubrir).toBe(4.75);
     expect(c.pieAsistentes.horasLibresDisponibles).toBe(36); // 40 - 4
+    // Conteo informativo separado de Técnicos/Asistentes Diferenciales con fondos PIE (44h + 40h = 84h)
+    expect(c.pieAsistentes.tecnicosDiferencialesPieCount).toBe(2);
+    expect(c.pieAsistentes.horasTecnicosDiferencialesPie).toBe(84);
   });
 
   it('calcula horas de permanencia por cubrir, contrato 2da educadora y déficit de técnicos TEP en Educación Parvularia', () => {
