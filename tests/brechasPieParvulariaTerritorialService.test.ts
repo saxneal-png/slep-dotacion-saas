@@ -127,6 +127,25 @@ describe('Servicio Territorial de Brechas PIE (Docentes / Asistentes PAE) y Educ
         horasPieIndefinido: 0,
         horasPiePlazoFijo: 44,
         activo: true
+      },
+      // Asistente Diferencial (sin la palabra "Técnico"): también debe excluirse de Asistentes PAE
+      {
+        id: 'asis-dif-1',
+        rbd: '3663',
+        periodo: 2027,
+        run: '20.555.666-7',
+        nombres: 'Marta',
+        apellidos: 'Asistente Dif',
+        cargoFuncion: 'Asistente Diferencial',
+        estamento: 'TECNICO',
+        horasContrato: 40,
+        horasSubvencionGeneralIndefinido: 0,
+        horasSubvencionGeneralPlazoFijo: 0,
+        horasSepIndefinido: 0,
+        horasSepPlazoFijo: 0,
+        horasPieIndefinido: 40,
+        horasPiePlazoFijo: 0,
+        activo: true
       }
     ];
 
@@ -158,6 +177,20 @@ describe('Servicio Territorial de Brechas PIE (Docentes / Asistentes PAE) y Educ
         esCoDocencia: true,
         esProporcionDocente: false,
         tipoApoyo: 'Apoyo Multidisciplinario / Clínico PAE'
+      },
+      // Asignación de Asistente Diferencial en curso PIE: NO debe contar como cobertura PAE
+      {
+        id: 'a3',
+        rbd: '3663',
+        periodo: 2027,
+        cursoId: 'c-6b',
+        docenteId: 'asis-dif-1',
+        asignatura: 'Apoyo PIE - Asistente Diferencial',
+        horasPedagogicasAula: 5,
+        horasCronologicasPie: 4,
+        esCoDocencia: true,
+        esProporcionDocente: false,
+        tipoApoyo: 'Apoyo PIE'
       }
     ];
 

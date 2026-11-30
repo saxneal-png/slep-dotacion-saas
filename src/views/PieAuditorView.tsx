@@ -32,6 +32,10 @@ import {
   esAsignacionTrabajoColaborativo,
   obtenerHorasCronologicasTrabajoColab
 } from '../services/auditoriaDocenteService';
+import {
+  esAsistenteProfesionalPaeValido,
+  esTecnicoOExcluidoPae
+} from '../services/brechasPieParvulariaTerritorialService';
 import { usePermisos } from '../security/PermisosContext';
 
 interface PieAuditorViewProps {
@@ -48,22 +52,6 @@ interface PieAuditorViewProps {
 type SubTabPieView = 'matriz_multi' | 'equipo_pie' | 'tabla_resumen';
 type FiltroCursosPie = 'TODOS' | 'BRECHA' | 'CUBIERTOS' | 'AFORO_EXCEDIDO';
 type FiltroEstamentoPie = 'TODOS' | 'DOCENTES' | 'ASISTENTES';
-
-function esProfesionalPaeAsistente(a: AsistenteEducacion): boolean {
-  const est = (a.estamento || '').toUpperCase();
-  const fun = (a.cargoFuncion || '').toUpperCase();
-  const isTec = est === 'TECNICO' || fun.includes('TECNICO') || fun.includes('TÉCNICO');
-  if (isTec) return false;
-  return (
-    est === 'PROFESIONAL' ||
-    fun.includes('FONOAUDI') ||
-    fun.includes('PSICOLOG') ||
-    fun.includes('TERAPEUTA') ||
-    fun.includes('KINESI') ||
-    fun.includes('ASISTENTE SOCIAL') ||
-    fun.includes('TRABAJADOR SOCIAL')
-  );
-}
 
 export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
   colegio,
@@ -144,6 +132,14 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
         ) {
           return false;
         }
+        // Técnicos y Asistentes Diferenciales NO cubren horas Docentes ni horas PAE (Ord. N° 2622/2026)
+        const asisPrincipal = asistentes.find(as => as.id === a.docenteId);
+        if (asisPrincipal && !esAsistenteProfesionalPaeValido(asisPrincipal)) {
+          return false;
+        }
+        if (/t[eé]c(?:nico|nica|\.)\s*(?:diferencial|especial|pie)|asistente\s+diferencial/i.test(`${a.asignatura || ''} ${a.tipoApoyo || ''}`)) {
+          return false;
+        }
         const docPrincipal = docentes.find(d => d.id === a.docenteId);
         const esDocPrincipalPie =
           docPrincipal &&
@@ -166,7 +162,16 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
         );
       });
 
-      const asigsPae = asigsPie.filter(a => !asigsDiferencial.includes(a));
+      const asigsPae = asigsPie.filter(a => {
+        if (asigsDiferencial.includes(a)) return false;
+        const asis = asistentes.find(as => as.id === a.docenteId);
+        if (asis && !esAsistenteProfesionalPaeValido(asis)) return false;
+        const textoAsig = `${a.asignatura || ''} ${a.tipoApoyo || ''}`;
+        if (/t[eé]c(?:nico|nica|\.)\s*(?:diferencial|especial|pie)|asistente\s+diferencial/i.test(textoAsig)) {
+          return false;
+        }
+        return true;
+      });
 
       const haDiferencialAsignadas = asigsDiferencial.reduce((s, a) => s + getHorasAulaLectivaAsig(a), 0);
       const cronDiferencialAsignadas = asigsDiferencial.reduce((s, a) => s + obtenerHorasCronologicasExactasAsig(a), 0);
@@ -201,7 +206,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
         esExentoPie
       };
     });
-  }, [cursos, asignaciones, docentes, draftInputs, colegio.porcentajePrioritarios]);
+  }, [cursos, asignaciones, docentes, asistentes, draftInputs, colegio.porcentajePrioritarios]);
 
   const cursosConPieCount = demandasCursos.filter(
     d => !d.esExentoPie && (d.demanda.neetCount > 0 || d.demanda.neepCount > 0)
@@ -303,7 +308,11 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
       );
 
     const docentesPaeList = docentes
-      .filter(d => d.estamento === 'PROFESIONAL_PAE')
+      .filter(
+        d =>
+          d.estamento === 'PROFESIONAL_PAE' &&
+          !esTecnicoOExcluidoPae(`${d.titulo || ''} ${d.cargoInstitucional || ''} ${d.funcionPrincipal || ''}`)
+      )
       .map(d => {
         const hPie = (d.horasPieTitular || 0) + (d.horasPieContrata || 0);
         const coordPie =
@@ -352,10 +361,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
 
     const asistentesPaeList = asistentes
       .filter(a => {
-        const hPie = (Number(a.horasPieIndefinido) || 0) + (Number(a.horasPiePlazoFijo) || 0);
-        if (hPie <= 0 && !esProfesionalPaeAsistente(a)) return false;
-        const fun = (a.cargoFuncion || '').toUpperCase();
-        if (fun.includes('TECNICO') || fun.includes('TÉCNICO')) return false;
+        if (!esAsistenteProfesionalPaeValido(a)) return false;
         return !docentesPaeList.some(d => d.run.trim() === a.run.trim());
       })
       .map(a => {

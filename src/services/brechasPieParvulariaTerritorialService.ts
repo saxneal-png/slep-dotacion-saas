@@ -106,20 +106,27 @@ function round2(n: number): number {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
 
-function esProfesionalPaeAsistente(a: AsistenteEducacion): boolean {
+const RX_EXCLUIDO_PAE =
+  /\bt[eé]c(?:nico|nica|\.)\b|asistente\s+(?:de\s+)?(?:aula|diferencial|educaci[oó]n\s+especial|p[aá]rvul)|paradocente|inspector|auxiliar|administrativ|monitor/i;
+
+const RX_CARGO_CLINICO_PAE =
+  /fonoaudi|psic[oó]log|terapeuta|kinesi[oó]log|asistente\s+social|trabajador(?:a)?\s+social|psicopedag/i;
+
+export function esTecnicoOExcluidoPae(textoCargo: string, estamento?: string): boolean {
+  const est = (estamento || '').toUpperCase();
+  if (['TECNICO', 'ADMINISTRATIVO', 'AUXILIAR', 'PARADOCENTE_INSPECTORIA'].includes(est)) {
+    return true;
+  }
+  return RX_EXCLUIDO_PAE.test(textoCargo || '');
+}
+
+export function esAsistenteProfesionalPaeValido(a: AsistenteEducacion): boolean {
+  const textoCargo = `${a.cargoFuncion || ''} ${a.descripcionFuncionGdp || ''}`.trim();
+  if (esTecnicoOExcluidoPae(textoCargo, a.estamento)) {
+    return false;
+  }
   const est = (a.estamento || '').toUpperCase();
-  const fun = (a.cargoFuncion || '').toUpperCase();
-  const isTec = est === 'TECNICO' || fun.includes('TECNICO') || fun.includes('TÉCNICO');
-  if (isTec) return false;
-  return (
-    est === 'PROFESIONAL' ||
-    fun.includes('FONOAUDI') ||
-    fun.includes('PSICOLOG') ||
-    fun.includes('TERAPEUTA') ||
-    fun.includes('KINESI') ||
-    fun.includes('ASISTENTE SOCIAL') ||
-    fun.includes('TRABAJADOR SOCIAL')
-  );
+  return est === 'PROFESIONAL' || RX_CARGO_CLINICO_PAE.test(a.cargoFuncion || '');
 }
 
 function esTecnicoParvuloAsistente(a: AsistenteEducacion): boolean {
@@ -150,6 +157,7 @@ function calcularBrechaPieColegio(
 } {
   const pctPrioritarios = Number(colegio.porcentajePrioritarios || 0);
   const docentesMap = new Map(docentesColegio.map(d => [d.id, d]));
+  const asistentesMap = new Map(asistentesColegio.map(a => [a.id, a]));
   const cursosMap = new Map(cursosColegio.map(c => [c.id, c]));
 
   let cursosConPie = 0;
@@ -192,6 +200,14 @@ function calcularBrechaPieColegio(
       ) {
         return false;
       }
+      // Técnicos y Asistentes Diferenciales NO cubren horas Docentes ni horas PAE (Ord. N° 2622/2026)
+      const asisPrincipal = asistentesMap.get(a.docenteId);
+      if (asisPrincipal && !esAsistenteProfesionalPaeValido(asisPrincipal)) {
+        return false;
+      }
+      if (/t[eé]c(?:nico|nica|\.)\s*(?:diferencial|especial|pie)|asistente\s+diferencial/i.test(`${a.asignatura || ''} ${a.tipoApoyo || ''}`)) {
+        return false;
+      }
       const docPrincipal = docentesMap.get(a.docenteId);
       const esDocPrincipalPie =
         docPrincipal &&
@@ -214,7 +230,16 @@ function calcularBrechaPieColegio(
       );
     });
 
-    const asigsPae = asigsPie.filter(a => !asigsDiferencial.includes(a));
+    const asigsPae = asigsPie.filter(a => {
+      if (asigsDiferencial.includes(a)) return false;
+      const asis = asistentesMap.get(a.docenteId);
+      if (asis && !esAsistenteProfesionalPaeValido(asis)) return false;
+      const textoAsig = `${a.asignatura || ''} ${a.tipoApoyo || ''}`;
+      if (/t[eé]c(?:nico|nica|\.)\s*(?:diferencial|especial|pie)|asistente\s+diferencial/i.test(textoAsig)) {
+        return false;
+      }
+      return true;
+    });
 
     const haDifAsigCurso = asigsDiferencial.reduce((s, a) => s + getHorasAulaLectivaAsig(a), 0);
     const haDifReqCurso = dem ? cronologicasAPedagogicasPie(dem.horasDiferencialDecimal) : 0;
@@ -291,8 +316,12 @@ function calcularBrechaPieColegio(
     (haDemanda65 > 0 ? buscarContratoMinimoPorTabla(Math.ceil(haDemanda65), '65_35') : 0) +
     (haDemanda60 > 0 ? buscarContratoMinimoPorTabla(Math.ceil(haDemanda60), '60_40') : 0);
 
-  // Oferta real de Profesionales Asistentes PAE (docentes PROFESIONAL_PAE + asistentes PAE)
-  const docentesPae = docentesColegio.filter(d => d.estamento === 'PROFESIONAL_PAE');
+  // Oferta real de Profesionales Asistentes PAE (docentes PROFESIONAL_PAE + asistentes PAE, excluyendo Técnicos/Asistentes Diferenciales)
+  const docentesPae = docentesColegio.filter(
+    d =>
+      d.estamento === 'PROFESIONAL_PAE' &&
+      !esTecnicoOExcluidoPae(`${d.titulo || ''} ${d.cargoInstitucional || ''} ${d.funcionPrincipal || ''}`)
+  );
   const runsDocentesPae = new Set(docentesPae.map(d => (d.run || '').trim()).filter(Boolean));
 
   let paeHorasContratadas = 0;
@@ -334,10 +363,8 @@ function calcularBrechaPieColegio(
   }
 
   for (const a of asistentesColegio) {
+    if (!esAsistenteProfesionalPaeValido(a)) continue;
     const hPieRaw = (Number(a.horasPieIndefinido) || 0) + (Number(a.horasPiePlazoFijo) || 0);
-    if (hPieRaw <= 0 && !esProfesionalPaeAsistente(a)) continue;
-    const fun = (a.cargoFuncion || '').toUpperCase();
-    if (fun.includes('TECNICO') || fun.includes('TÉCNICO')) continue;
     if (a.run && runsDocentesPae.has(a.run.trim())) continue;
 
     paeCount++;
