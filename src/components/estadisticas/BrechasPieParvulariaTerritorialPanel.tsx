@@ -525,8 +525,28 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
                     <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">Asignado (HA)</th>
                     <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">Falta Cubrir</th>
                     <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">HA Libres</th>
-                    <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">Cto. Directo / Req.</th>
-                    <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">Saldo Cto.</th>
+                    <th
+                      className="px-3 py-3 text-center bg-purple-50/70 text-purple-900 cursor-help"
+                      title="Cto. Directo = horas cronológicas de contrato PIE disponibles para docencia directa (descontando Coordinación PIE y otras funciones). Req. = horas cronológicas de contrato mínimo requeridas bajo Ley 20.903 (65/35 y 60/40) para cubrir todas las HA exigidas por Dto. 170."
+                    >
+                      <span className="inline-flex items-center gap-1 justify-center">
+                        <span>Cto. Directo / Req.</span>
+                        <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-purple-200 text-purple-900 text-[9px] font-black">
+                          ?
+                        </span>
+                      </span>
+                    </th>
+                    <th
+                      className="px-3 py-3 text-center bg-purple-50/70 text-purple-900 cursor-help"
+                      title="Diferencia entre Contrato Directo PIE y Contrato Requerido (Ley 20.903). Positivo (+) indica horas contratadas suficientes (eventual brecha se resuelve redistribuyendo cursos); negativo (-) indica déficit real de horas por contratar."
+                    >
+                      <span className="inline-flex items-center gap-1 justify-center">
+                        <span>Saldo Cto.</span>
+                        <span className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-purple-200 text-purple-900 text-[9px] font-black">
+                          ?
+                        </span>
+                      </span>
+                    </th>
                   </>
                 )}
 
@@ -656,12 +676,20 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
                               <span className="text-slate-400">0</span>
                             )}
                           </td>
-                          <td className="px-3 py-2.5 text-center bg-purple-50/20 font-bold text-slate-700">
+                          <td
+                            className="px-3 py-2.5 text-center bg-purple-50/20 font-bold text-slate-700 cursor-help"
+                            title={`Contrato PIE directo: ${fmtNum(item.pieDocentes.horasContratadasDirectas)}h (descontando Coord. PIE) vs ${fmtNum(item.pieDocentes.contratoRequerido)}h requeridas por Ley 20.903 para cubrir ${fmtNum(item.pieDocentes.haDemanda)} HA.`}
+                          >
                             {fmtNum(item.pieDocentes.horasContratadasDirectas)} / {fmtNum(item.pieDocentes.contratoRequerido)}h
                           </td>
                           <td className="px-3 py-2.5 text-center bg-purple-50/20">
                             <span
-                              className={`font-black text-[11px] px-2 py-0.5 rounded ${
+                              title={
+                                item.pieDocentes.saldoContrato >= 0
+                                  ? `Tiene +${fmtNum(item.pieDocentes.saldoContrato)}h de contrato sobre lo requerido; si faltan HA en cursos, se resuelve redistribuyendo sin contratar.`
+                                  : `Faltan ${fmtNum(Math.abs(item.pieDocentes.saldoContrato))}h de contrato docente diferencial para cubrir la demanda normativa.`
+                              }
+                              className={`font-black text-[11px] px-2 py-0.5 rounded cursor-help ${
                                 item.pieDocentes.saldoContrato >= 0
                                   ? 'bg-emerald-50 text-emerald-700'
                                   : 'bg-rose-50 text-rose-700'
