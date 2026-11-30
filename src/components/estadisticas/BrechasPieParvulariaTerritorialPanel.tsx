@@ -54,6 +54,7 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
   const [ejeActivo, setEjeActivo] = useState<EjeBrechaView>('consolidado');
   const [comunaFiltro, setComunaFiltro] = useState<string>(comunaFiltroInicial || 'TODAS');
   const [estadoFiltro, setEstadoFiltro] = useState<FiltroEstadoBrecha>('TODOS');
+  const [ordenPor, setOrdenPor] = useState<'BRECHA' | 'HOLGURA' | 'NOMBRE'>('BRECHA');
   const [busqueda, setBusqueda] = useState('');
 
   const resumenTerritorial = useMemo(() => {
@@ -109,19 +110,51 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
         return true;
       })
       .sort((a, b) => {
+        if (ordenPor === 'NOMBRE') {
+          return a.nombre.localeCompare(b.nombre);
+        }
+        if (ordenPor === 'HOLGURA') {
+          const holgA =
+            ejeActivo === 'pie_docentes'
+              ? a.pieDocentes.haLibresDisponibles
+              : ejeActivo === 'pie_asistentes'
+              ? a.pieAsistentes.horasLibresDisponibles
+              : a.pieDocentes.haLibresDisponibles + a.pieAsistentes.horasLibresDisponibles;
+          const holgB =
+            ejeActivo === 'pie_docentes'
+              ? b.pieDocentes.haLibresDisponibles
+              : ejeActivo === 'pie_asistentes'
+              ? b.pieAsistentes.horasLibresDisponibles
+              : b.pieDocentes.haLibresDisponibles + b.pieAsistentes.horasLibresDisponibles;
+          return holgB - holgA;
+        }
+        // Ordenar por mayor brecha según la pestaña activa
         const scoreA =
-          a.pieDocentes.haPorCubrir +
-          a.pieAsistentes.horasPorCubrir +
-          a.parvularia.horasContratoSegundaEducadoraRestante +
-          a.parvularia.tecnicosPorCubrir * 10;
+          ejeActivo === 'pie_docentes'
+            ? a.pieDocentes.haPorCubrir
+            : ejeActivo === 'pie_asistentes'
+            ? a.pieAsistentes.horasPorCubrir
+            : ejeActivo === 'parvularia'
+            ? a.parvularia.horasContratoSegundaEducadoraRestante + a.parvularia.tecnicosPorCubrir * 10
+            : a.pieDocentes.haPorCubrir +
+              a.pieAsistentes.horasPorCubrir +
+              a.parvularia.horasContratoSegundaEducadoraRestante +
+              a.parvularia.tecnicosPorCubrir * 10;
         const scoreB =
-          b.pieDocentes.haPorCubrir +
-          b.pieAsistentes.horasPorCubrir +
-          b.parvularia.horasContratoSegundaEducadoraRestante +
-          b.parvularia.tecnicosPorCubrir * 10;
-        return scoreB - scoreA;
+          ejeActivo === 'pie_docentes'
+            ? b.pieDocentes.haPorCubrir
+            : ejeActivo === 'pie_asistentes'
+            ? b.pieAsistentes.horasPorCubrir
+            : ejeActivo === 'parvularia'
+            ? b.parvularia.horasContratoSegundaEducadoraRestante + b.parvularia.tecnicosPorCubrir * 10
+            : b.pieDocentes.haPorCubrir +
+              b.pieAsistentes.horasPorCubrir +
+              b.parvularia.horasContratoSegundaEducadoraRestante +
+              b.parvularia.tecnicosPorCubrir * 10;
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        return a.nombre.localeCompare(b.nombre);
       });
-  }, [resumenTerritorial.colegios, comunaFiltro, busqueda, ejeActivo, estadoFiltro]);
+  }, [resumenTerritorial.colegios, comunaFiltro, busqueda, ejeActivo, estadoFiltro, ordenPor]);
 
   // Totales dinámicos según el filtro de comuna activo
   const totalesVista = useMemo(() => {
@@ -432,6 +465,17 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
           </div>
 
           <select
+            value={ordenPor}
+            onChange={e => setOrdenPor(e.target.value as 'BRECHA' | 'HOLGURA' | 'NOMBRE')}
+            className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700"
+            title="Ordenar establecimientos"
+          >
+            <option value="BRECHA">Orden: Mayor brecha</option>
+            <option value="HOLGURA">Orden: Mayor holgura</option>
+            <option value="NOMBRE">Orden: Alfabético (A-Z)</option>
+          </select>
+
+          <select
             value={comunaFiltro}
             onChange={e => setComunaFiltro(e.target.value)}
             className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700"
@@ -466,21 +510,41 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
                 <th className="px-4 py-3">Establecimiento</th>
                 <th className="px-3 py-3 text-center">Comuna</th>
 
-                {(ejeActivo === 'consolidado' || ejeActivo === 'pie_docentes') && (
+                {ejeActivo === 'consolidado' && (
                   <>
-                    <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">PIE Doc. Dem / Asig</th>
+                    <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">PIE Doc. Asig / Req.</th>
                     <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">HA x Cubrir</th>
                     <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">HA Libres</th>
-                    {ejeActivo === 'pie_docentes' && (
-                      <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">Contrato Directo / Req.</th>
-                    )}
                   </>
                 )}
 
-                {(ejeActivo === 'consolidado' || ejeActivo === 'pie_asistentes') && (
+                {ejeActivo === 'pie_docentes' && (
                   <>
-                    <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">PAE Dem / Cto</th>
+                    <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">Cursos PIE</th>
+                    <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">Exigido (HA)</th>
+                    <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">Asignado (HA)</th>
+                    <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">Falta Cubrir</th>
+                    <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">HA Libres</th>
+                    <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">Cto. Directo / Req.</th>
+                    <th className="px-3 py-3 text-center bg-purple-50/70 text-purple-900">Saldo Cto.</th>
+                  </>
+                )}
+
+                {ejeActivo === 'consolidado' && (
+                  <>
+                    <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">PAE Cto / Req.</th>
                     <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">PAE x Cubrir</th>
+                    <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">PAE Libres</th>
+                  </>
+                )}
+
+                {ejeActivo === 'pie_asistentes' && (
+                  <>
+                    <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">Prof. PAE</th>
+                    <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">Exigido (h)</th>
+                    <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">Contratado (h)</th>
+                    <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">Asignado (h)</th>
+                    <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">Falta Cubrir</th>
                     <th className="px-3 py-3 text-center bg-blue-50/70 text-blue-900">PAE Libres</th>
                   </>
                 )}
@@ -519,12 +583,58 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
                         {item.comuna}
                       </td>
 
-                      {(ejeActivo === 'consolidado' || ejeActivo === 'pie_docentes') && (
+                      {ejeActivo === 'consolidado' && (
                         <>
                           <td className="px-3 py-2.5 text-center bg-purple-50/20">
                             <span className="font-bold text-slate-800">
                               {fmtNum(item.pieDocentes.haAsignadas)} / {fmtNum(item.pieDocentes.haDemanda)} HA
                             </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-center bg-purple-50/20">
+                            {item.pieDocentes.haPorCubrir > 0 ? (
+                              <span
+                                className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-black text-[11px]"
+                                title={
+                                  item.pieDocentes.haAsignadas > item.pieDocentes.haDemanda
+                                    ? 'Existen cursos con déficit específico aunque otros cursos tengan horas asignadas por sobre su demanda.'
+                                    : undefined
+                                }
+                              >
+                                {fmtNum(item.pieDocentes.haPorCubrir)} HA
+                              </span>
+                            ) : item.pieDocentes.cursosConPie > 0 ? (
+                              <span className="text-emerald-700 font-bold text-[11px]">✓ 0</span>
+                            ) : (
+                              <span className="text-slate-300">-</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center bg-purple-50/20">
+                            {item.pieDocentes.haLibresDisponibles > 0 ? (
+                              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-black text-[11px]">
+                                +{fmtNum(item.pieDocentes.haLibresDisponibles)} HA
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">0</span>
+                            )}
+                          </td>
+                        </>
+                      )}
+
+                      {ejeActivo === 'pie_docentes' && (
+                        <>
+                          <td className="px-3 py-2.5 text-center bg-purple-50/20 font-bold text-slate-700">
+                            {item.pieDocentes.cursosConPie}
+                          </td>
+                          <td className="px-3 py-2.5 text-center bg-purple-50/20 font-bold text-slate-800">
+                            {fmtNum(item.pieDocentes.haDemanda)} HA
+                          </td>
+                          <td className="px-3 py-2.5 text-center bg-purple-50/20">
+                            <span className="font-bold text-purple-900">{fmtNum(item.pieDocentes.haAsignadas)} HA</span>
+                            {item.pieDocentes.haAsignadas > item.pieDocentes.haDemanda && item.pieDocentes.haPorCubrir > 0 && (
+                              <div className="text-[9px] font-sans text-amber-700 font-semibold">
+                                incluye exceso en otros cursos
+                              </div>
+                            )}
                           </td>
                           <td className="px-3 py-2.5 text-center bg-purple-50/20">
                             {item.pieDocentes.haPorCubrir > 0 ? (
@@ -546,26 +656,67 @@ export const BrechasPieParvulariaTerritorialPanel: React.FC<BrechasPieParvularia
                               <span className="text-slate-400">0</span>
                             )}
                           </td>
-                          {ejeActivo === 'pie_docentes' && (
-                            <td className="px-3 py-2.5 text-center bg-purple-50/20">
-                              <span
-                                className={`font-bold ${
-                                  item.pieDocentes.saldoContrato >= 0 ? 'text-emerald-700' : 'text-rose-700'
-                                }`}
-                              >
-                                {fmtNum(item.pieDocentes.horasContratadasDirectas)} / {fmtNum(item.pieDocentes.contratoRequerido)}h
-                              </span>
-                            </td>
-                          )}
+                          <td className="px-3 py-2.5 text-center bg-purple-50/20 font-bold text-slate-700">
+                            {fmtNum(item.pieDocentes.horasContratadasDirectas)} / {fmtNum(item.pieDocentes.contratoRequerido)}h
+                          </td>
+                          <td className="px-3 py-2.5 text-center bg-purple-50/20">
+                            <span
+                              className={`font-black text-[11px] px-2 py-0.5 rounded ${
+                                item.pieDocentes.saldoContrato >= 0
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-rose-50 text-rose-700'
+                              }`}
+                            >
+                              {item.pieDocentes.saldoContrato >= 0 ? '+' : ''}
+                              {fmtNum(item.pieDocentes.saldoContrato)}h
+                            </span>
+                          </td>
                         </>
                       )}
 
-                      {(ejeActivo === 'consolidado' || ejeActivo === 'pie_asistentes') && (
+                      {ejeActivo === 'consolidado' && (
                         <>
                           <td className="px-3 py-2.5 text-center bg-blue-50/20">
                             <span className="font-bold text-slate-800">
                               {fmtNum(item.pieAsistentes.horasContratadas)} / {fmtNum(item.pieAsistentes.horasDemanda)}h
                             </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-center bg-blue-50/20">
+                            {item.pieAsistentes.horasPorCubrir > 0 ? (
+                              <span className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-black text-[11px]">
+                                {fmtNum(item.pieAsistentes.horasPorCubrir)}h
+                              </span>
+                            ) : item.pieAsistentes.horasDemanda > 0 ? (
+                              <span className="text-emerald-700 font-bold text-[11px]">✓ 0</span>
+                            ) : (
+                              <span className="text-slate-300">-</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 text-center bg-blue-50/20">
+                            {item.pieAsistentes.horasLibresDisponibles > 0 ? (
+                              <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-black text-[11px]">
+                                +{fmtNum(item.pieAsistentes.horasLibresDisponibles)}h
+                              </span>
+                            ) : (
+                              <span className="text-slate-400">0</span>
+                            )}
+                          </td>
+                        </>
+                      )}
+
+                      {ejeActivo === 'pie_asistentes' && (
+                        <>
+                          <td className="px-3 py-2.5 text-center bg-blue-50/20 font-bold text-slate-700">
+                            {item.pieAsistentes.profesionalesCount}
+                          </td>
+                          <td className="px-3 py-2.5 text-center bg-blue-50/20 font-bold text-slate-800">
+                            {fmtNum(item.pieAsistentes.horasDemanda)}h
+                          </td>
+                          <td className="px-3 py-2.5 text-center bg-blue-50/20 font-bold text-blue-900">
+                            {fmtNum(item.pieAsistentes.horasContratadas)}h
+                          </td>
+                          <td className="px-3 py-2.5 text-center bg-blue-50/20 font-bold text-slate-700">
+                            {fmtNum(item.pieAsistentes.horasAsignadas)}h
                           </td>
                           <td className="px-3 py-2.5 text-center bg-blue-50/20">
                             {item.pieAsistentes.horasPorCubrir > 0 ? (
