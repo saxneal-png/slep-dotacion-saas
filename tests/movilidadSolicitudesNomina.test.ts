@@ -1,24 +1,28 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   getDb,
+  guardarAsistente,
   guardarDocente,
   guardarEstablecimiento,
+  listarAsistentes,
   listarDocentes,
   reiniciarTodaLaBaseDatos
 } from '../src/database/db';
 import {
   actualizarSolicitudMovimientoEscuela,
+  clasificarPropuestaGdp,
   detectarYRegistrarSolicitudesDocente,
   listarSolicitudesMovimientoDotacion,
   retirarSolicitudMovimientoEscuela,
-  sancionarSolicitudDotacion
+  sancionarSolicitudDotacion,
+  sincronizarSolicitudesDesdeNomina
 } from '../src/services/solicitudesDotacionService';
 import {
   guardarSolicitudTrasladoEscuela,
   listarSolicitudesTrasladoEscuela,
   retirarSolicitudTrasladoEscuela
 } from '../src/services/movilidadTerritorialService';
-import { Docente, Establecimiento } from '../src/types';
+import { AsistenteEducacion, Docente, Establecimiento } from '../src/types';
 
 const PERIODO = 2027;
 const RBD = '88501';
@@ -221,5 +225,120 @@ describe('Solicitudes de Nómina (Horas, Art. 69 y Autorización Docente Dto. 35
       usuarioActor: 'director@slep.cl'
     });
     expect(await listarSolicitudesTrasladoEscuela(RBD, PERIODO)).toHaveLength(0);
+  });
+
+  it('4. Sincroniza de forma idempotente propuestas GDP preexistentes en nómina (variantes de texto, delta horas, Art. 69, Dto. 352 y asistentes)', async () => {
+    expect(clasificarPropuestaGdp('Aumento de horas')).toBe('AUMENTO_HORAS');
+    expect(clasificarPropuestaGdp('Disminucion Horas')).toBe('DISMINUCION_HORAS');
+    expect(clasificarPropuestaGdp('No continuidad')).toBe('NO_CONTINUIDAD');
+    expect(clasificarPropuestaGdp('Vacante por proveer')).toBeNull();
+
+    const docImportado: Docente = {
+      id: 'doc_imp_1',
+      rbd: RBD,
+      periodo: PERIODO,
+      run: '18.111.222-9',
+      nombres: 'LAURA',
+      apellidos: 'SILVA',
+      calidadJuridica: 'TITULAR',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 38,
+      horasVigentesAnterior: 30,
+      horasSubvencionGeneralTitular: 38,
+      asignaturaPrincipal: 'Matemática',
+      propuestaGdp: 'Aumento de horas',
+      aplicaArticulo69: true,
+      requiereAutorizacionDocente: true,
+      situacionFinalGdp: 'Vigente'
+    };
+    const docNoCont: Docente = {
+      id: 'doc_imp_2',
+      rbd: RBD,
+      periodo: PERIODO,
+      run: '19.222.333-K',
+      nombres: 'PEDRO',
+      apellidos: 'VERA',
+      calidadJuridica: 'CONTRATA',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 22,
+      horasVigentesAnterior: 22,
+      horasSubvencionGeneralContrata: 22,
+      asignaturaPrincipal: 'Inglés',
+      propuestaGdp: 'No continuidad',
+      situacionFinalGdp: 'Vigente'
+    };
+    const astDisminucion: AsistenteEducacion = {
+      id: 'ast_imp_1',
+      rbd: RBD,
+      periodo: PERIODO,
+      run: '15.999.888-7',
+      nombres: 'ROSA',
+      apellidos: 'MEZA',
+      cargoFuncion: 'Inspectora de Patio',
+      estamento: 'PARADOCENTE_INSPECTORIA',
+      horasContrato: 30,
+      horasVigentesAnterior: 44,
+      horasSubvencionGeneralIndefinido: 30,
+      horasSubvencionGeneralPlazoFijo: 0,
+      horasSepIndefinido: 0,
+      horasSepPlazoFijo: 0,
+      horasPieIndefinido: 0,
+      horasPiePlazoFijo: 0,
+      propuestaGdp: 'Disminucion Horas',
+      activo: true
+    };
+
+    await guardarDocente(docImportado);
+    await guardarDocente(docNoCont);
+    await guardarAsistente(astDisminucion);
+
+    const creadas = await sincronizarSolicitudesDesdeNomina({
+      periodo: PERIODO,
+      rbd: RBD,
+      establecimientos: [escuela],
+      usuarioActor: 'director@slep.cl'
+    });
+    // docImportado genera 3 (AUMENTO_HORAS, ACOGIMIENTO_ART_69, AUTORIZACION_DOCENTE_DTO_352) + docNoCont 1 + astDisminucion 1 = 5
+    expect(creadas).toBe(5);
+
+    // Segunda llamada idempotente: no duplica
+    const segundaPasada = await sincronizarSolicitudesDesdeNomina({
+      periodo: PERIODO,
+      rbd: RBD,
+      establecimientos: [escuela],
+      usuarioActor: 'director@slep.cl'
+    });
+    expect(segundaPasada).toBe(0);
+
+    const sols = await listarSolicitudesMovimientoDotacion({ periodo: PERIODO, rbd: RBD });
+    expect(sols.map(s => s.tipoMovimiento)).toEqual(
+      expect.arrayContaining([
+        'AUMENTO_HORAS',
+        'ACOGIMIENTO_ART_69',
+        'AUTORIZACION_DOCENTE_DTO_352',
+        'NO_CONTINUIDAD',
+        'DISMINUCION_HORAS'
+      ])
+    );
+
+    const solAst = sols.find(s => s.entidadTipo === 'ASISTENTE')!;
+    const astEditada = await actualizarSolicitudMovimientoEscuela({
+      id: solAst.id,
+      rbd: RBD,
+      horasSolicitadas: 34,
+      justificacionEscuela: 'Ajuste a 34h inspectoría',
+      usuarioActor: 'director@slep.cl'
+    });
+    expect(astEditada.horasSolicitadas).toBe(34);
+
+    await retirarSolicitudMovimientoEscuela({
+      id: solAst.id,
+      rbd: RBD,
+      motivo: 'Mantiene jornada vigente de 44h',
+      usuarioActor: 'director@slep.cl'
+    });
+    const astsPost = await listarAsistentes(RBD, PERIODO);
+    expect(astsPost.find(a => a.id === astDisminucion.id)?.horasContrato).toBe(44);
+    expect(astsPost.find(a => a.id === astDisminucion.id)?.propuestaGdp).toBe('Continuidad');
   });
 });

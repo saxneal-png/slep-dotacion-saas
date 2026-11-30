@@ -14,6 +14,8 @@ import {
   guardarDocente,
   listarAsistentes,
   listarDocentes,
+  listarTodosLosAsistentesTerritorio,
+  listarTodosLosDocentesTerritorio,
   persistDb
 } from '../database/db';
 import { isSupabaseEnabled, supabase } from './supabaseClient';
@@ -417,6 +419,78 @@ function fuentesCambiaron(a?: DesgloseFuentesSolicitud, b?: DesgloseFuentesSolic
   return false;
 }
 
+function normalizarTextoGdp(raw?: string): string {
+  return String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+/**
+ * Clasifica de forma tolerante a tildes/mayúsculas/variantes la propuesta GDP
+ * y los deltas de horas ingresados en ficha docente/asistente o planillas GDP.
+ */
+export function clasificarPropuestaGdp(
+  propuestaGdp?: string,
+  horasBase: number = 0,
+  horasSol: number = 0,
+  permitirDeltaHoras: boolean = true
+): TipoMovimientoDotacion | null {
+  const norm = normalizarTextoGdp(propuestaGdp);
+  if (norm && !norm.includes('vacante') && !norm.includes('por proveer')) {
+    if (
+      norm.includes('no continuidad') ||
+      norm.includes('no cont') ||
+      norm.includes('desvincul') ||
+      norm.includes('termino de contrato') ||
+      norm.includes('termino contrato') ||
+      norm === 'baja' ||
+      norm === 'egreso'
+    ) {
+      return 'NO_CONTINUIDAD';
+    }
+    if (
+      norm.includes('aumento') ||
+      norm.includes('incremento') ||
+      norm.includes('ampliacion') ||
+      norm.includes('sube horas')
+    ) {
+      return 'AUMENTO_HORAS';
+    }
+    if (
+      norm.includes('disminucion') ||
+      norm.includes('reduccion') ||
+      norm.includes('rebaja') ||
+      norm.includes('baja horas')
+    ) {
+      return 'DISMINUCION_HORAS';
+    }
+    if (
+      norm.includes('cambio fuente') ||
+      norm.includes('cambio de fuente') ||
+      norm.includes('traspaso fuente')
+    ) {
+      return 'CAMBIO_FUENTE';
+    }
+    if (
+      norm === 'nuevo' ||
+      norm === 'nueva' ||
+      norm.includes('contrato nuevo') ||
+      norm.includes('nuevo cargo') ||
+      norm.includes('contratacion')
+    ) {
+      return 'CONTRATO_NUEVO';
+    }
+  }
+
+  if (permitirDeltaHoras && horasBase > 0 && horasSol > 0) {
+    if (horasSol > horasBase) return 'AUMENTO_HORAS';
+    if (horasSol < horasBase) return 'DISMINUCION_HORAS';
+  }
+  return null;
+}
+
 /**
  * Detecta y registra automáticamente solicitudes de movimiento desde la edición de un Docente
  * (Aumento/Disminución de horas, No Continuidad, Nuevo, Cambio de Fuente y Acogimiento Art. 69).
@@ -520,16 +594,13 @@ export async function detectarYRegistrarSolicitudesDocente(params: {
   }
 
   // 2. Movimiento contractual / GDP principal
-  let tipoMov: TipoMovimientoDotacion | null = null;
-  if (prop === 'No Continuidad') {
-    tipoMov = 'NO_CONTINUIDAD';
-  } else if (!previo && prop === 'Nuevo') {
-    tipoMov = 'CONTRATO_NUEVO';
-  } else if (prop === 'Aumento Horas' || (previo && horasSol > horasBase)) {
-    tipoMov = 'AUMENTO_HORAS';
-  } else if (prop === 'Disminución Horas' || (previo && horasSol < horasBase)) {
-    tipoMov = 'DISMINUCION_HORAS';
-  } else if (previo && fuentesCambiaron(fuentesPrev, fuentesNuev)) {
+  let tipoMov: TipoMovimientoDotacion | null = clasificarPropuestaGdp(
+    prop,
+    horasBase,
+    horasSol,
+    Boolean(previo) || horasBase > 0
+  );
+  if (!tipoMov && previo && fuentesCambiaron(fuentesPrev, fuentesNuev)) {
     tipoMov = 'CAMBIO_FUENTE';
   }
 
@@ -604,16 +675,13 @@ export async function detectarYRegistrarSolicitudesAsistente(params: {
   const fuentesNuev = extraerFuentesAsistente(nuevo);
   const prop = (nuevo.propuestaGdp || 'Continuidad').trim();
 
-  let tipoMov: TipoMovimientoDotacion | null = null;
-  if (prop === 'No Continuidad') {
-    tipoMov = 'NO_CONTINUIDAD';
-  } else if (!previo && prop === 'Nuevo') {
-    tipoMov = 'CONTRATO_NUEVO';
-  } else if (prop === 'Aumento Horas' || (previo && horasSol > horasBase)) {
-    tipoMov = 'AUMENTO_HORAS';
-  } else if (prop === 'Disminución Horas' || (previo && horasSol < horasBase)) {
-    tipoMov = 'DISMINUCION_HORAS';
-  } else if (previo && fuentesCambiaron(fuentesPrev, fuentesNuev)) {
+  let tipoMov: TipoMovimientoDotacion | null = clasificarPropuestaGdp(
+    prop,
+    horasBase,
+    horasSol,
+    Boolean(previo) || horasBase > 0
+  );
+  if (!tipoMov && previo && fuentesCambiaron(fuentesPrev, fuentesNuev)) {
     tipoMov = 'CAMBIO_FUENTE';
   }
 
@@ -1000,6 +1068,20 @@ export async function actualizarSolicitudMovimientoEscuela(params: {
       }
       await guardarDocente(docEditado);
     }
+  } else {
+    const asts = await listarAsistentes(sol.rbd, sol.periodo);
+    const ast = asts.find(a => a.id === sol.funcionarioId);
+    if (ast) {
+      const astEditado: AsistenteEducacion = {
+        ...ast,
+        observacionesDirector: actualizada.justificacionEscuela || ast.observacionesDirector,
+        observacionesPal: actualizada.justificacionEscuela || ast.observacionesPal
+      };
+      if (sol.tipoMovimiento === 'AUMENTO_HORAS' || sol.tipoMovimiento === 'DISMINUCION_HORAS') {
+        astEditado.horasContrato = horasNuevas;
+      }
+      await guardarAsistente(astEditado);
+    }
   }
 
   return actualizada;
@@ -1057,5 +1139,218 @@ export async function retirarSolicitudMovimientoEscuela(params: {
       }
       await guardarDocente(revertido);
     }
+  } else {
+    const asts = await listarAsistentes(sol.rbd, sol.periodo);
+    const ast = asts.find(a => a.id === sol.funcionarioId);
+    if (ast) {
+      const revertido: AsistenteEducacion = { ...ast };
+      if (sol.tipoMovimiento === 'AUMENTO_HORAS' || sol.tipoMovimiento === 'DISMINUCION_HORAS') {
+        revertido.horasContrato = sol.horasVigentes;
+        revertido.propuestaGdp = 'Continuidad';
+      } else if (sol.tipoMovimiento === 'NO_CONTINUIDAD') {
+        revertido.propuestaGdp = 'Continuidad';
+      }
+      await guardarAsistente(revertido);
+    }
   }
+}
+
+function mapEstadoSancionAEstadoRevision(estadoSancion?: string): EstadoRevisionSolicitudDotacion {
+  const norm = normalizarTextoGdp(estadoSancion);
+  if (norm === 'aprobado') return 'APROBADO';
+  if (norm.includes('parcial')) return 'APROBADO_PARCIAL';
+  if (norm === 'rechazado') return 'RECHAZADO';
+  return 'PENDIENTE';
+}
+
+/**
+ * Sincroniza de forma idempotente todas las propuestas GDP existentes en nómina
+ * (Aumento/Disminución de horas, No Continuidad, Nuevo, Cambio de Fuente, Art. 69 y Aut. Docente Dto. 352)
+ * hacia `solicitudes_movimiento_dotacion`, para que aparezcan automáticamente tanto en
+ * Necesidades Docentes como en la Mesa de Movilidad y la Bandeja GDP.
+ */
+export async function sincronizarSolicitudesDesdeNomina(params?: {
+  periodo?: number;
+  rbd?: string;
+  establecimientos?: Establecimiento[];
+  usuarioActor?: string;
+}): Promise<number> {
+  const periodo = params?.periodo || 2027;
+  const rbdFiltro = params?.rbd?.trim();
+  const estByRbd = new Map((params?.establecimientos || []).map(e => [e.rbd, e]));
+  const actor = params?.usuarioActor || 'sincronizacion_nomina';
+
+  const [docentes, asistentes, existentes] = await Promise.all([
+    rbdFiltro ? listarDocentes(rbdFiltro, periodo) : listarTodosLosDocentesTerritorio(periodo),
+    rbdFiltro ? listarAsistentes(rbdFiltro, periodo) : listarTodosLosAsistentesTerritorio(periodo),
+    listarSolicitudesMovimientoDotacion({ periodo, rbd: rbdFiltro })
+  ]);
+
+  const clavesExistentes = new Set(
+    existentes.map(s => `${s.funcionarioId}_${s.tipoMovimiento}`)
+  );
+
+  let creadas = 0;
+
+  for (const d of docentes) {
+    if (d.esVacanteNn || d.tipoVacante === 'NECESIDAD_ESCUELA') continue;
+    const est = estByRbd.get(d.rbd);
+    const nombreCompleto = `${d.nombres} ${d.apellidos}`.trim();
+    const horasBase = Number(d.horasVigentesAnterior ?? d.horasContrato ?? 0);
+    const horasSol = Number(d.horasContrato || 0);
+    const estadoRev = mapEstadoSancionAEstadoRevision(d.estadoSancionGdp);
+    const prop = (d.propuestaGdp || 'Continuidad').trim();
+    const justif =
+      d.observacionesDirector?.trim() ||
+      d.observacionesPal?.trim() ||
+      `Propuesta GDP registrada en nómina docente (${prop}).`;
+
+    const tipoMov = clasificarPropuestaGdp(prop, horasBase, horasSol, true);
+    if (tipoMov && !clavesExistentes.has(`${d.id}_${tipoMov}`)) {
+      await guardarSolicitudMovimientoDotacion(
+        {
+          periodo,
+          rbd: d.rbd,
+          nombreEstablecimiento: est?.nombre,
+          comuna: est?.comuna,
+          entidadTipo: 'DOCENTE',
+          funcionarioId: d.id,
+          runFuncionario: d.run,
+          nombreFuncionario: nombreCompleto,
+          calidadJuridica: d.calidadJuridica,
+          cargoOAsignatura: d.asignaturaPrincipal || d.cargoInstitucional || d.estamento,
+          tipoMovimiento: tipoMov,
+          propuestaGdpOrigen: prop,
+          horasVigentes: tipoMov === 'CONTRATO_NUEVO' ? 0 : horasBase,
+          horasSolicitadas: horasSol,
+          deltaHoras: tipoMov === 'CONTRATO_NUEVO' ? horasSol : horasSol - horasBase,
+          aplicaArticulo69Previo: Boolean(d.aplicaArticulo69),
+          aplicaArticulo69Solicitado: Boolean(d.aplicaArticulo69),
+          fuentesSolicitadas: extraerFuentesDocente(d),
+          remuneracionMensualEstimada: d.remuneracionMensualApp || d.remuneracionMensual || 0,
+          accionPme: d.accionPmeSep || d.accionPme,
+          justificacionEscuela: justif,
+          estadoRevision: estadoRev,
+          horasAprobadas: d.horasAprobadasGdp || undefined,
+          creadoPor: actor
+        },
+        { usuario: actor }
+      );
+      clavesExistentes.add(`${d.id}_${tipoMov}`);
+      creadas++;
+    }
+
+    if (d.aplicaArticulo69 && !clavesExistentes.has(`${d.id}_ACOGIMIENTO_ART_69`)) {
+      await guardarSolicitudMovimientoDotacion(
+        {
+          periodo,
+          rbd: d.rbd,
+          nombreEstablecimiento: est?.nombre,
+          comuna: est?.comuna,
+          entidadTipo: 'DOCENTE',
+          funcionarioId: d.id,
+          runFuncionario: d.run,
+          nombreFuncionario: nombreCompleto,
+          calidadJuridica: d.calidadJuridica,
+          cargoOAsignatura: d.asignaturaPrincipal || d.cargoInstitucional || d.estamento,
+          tipoMovimiento: 'ACOGIMIENTO_ART_69',
+          propuestaGdpOrigen: prop,
+          horasVigentes: horasBase,
+          horasSolicitadas: horasSol,
+          deltaHoras: horasSol - horasBase,
+          aplicaArticulo69Previo: false,
+          aplicaArticulo69Solicitado: true,
+          fuentesSolicitadas: extraerFuentesDocente(d),
+          justificacionEscuela: justif,
+          estadoRevision: estadoRev,
+          creadoPor: actor
+        },
+        { usuario: actor }
+      );
+      clavesExistentes.add(`${d.id}_ACOGIMIENTO_ART_69`);
+      creadas++;
+    }
+
+    if (d.requiereAutorizacionDocente && !clavesExistentes.has(`${d.id}_AUTORIZACION_DOCENTE_DTO_352`)) {
+      await guardarSolicitudMovimientoDotacion(
+        {
+          periodo,
+          rbd: d.rbd,
+          nombreEstablecimiento: est?.nombre,
+          comuna: est?.comuna,
+          entidadTipo: 'DOCENTE',
+          funcionarioId: d.id,
+          runFuncionario: d.run,
+          nombreFuncionario: nombreCompleto,
+          calidadJuridica: d.calidadJuridica,
+          cargoOAsignatura: d.habilitacionSeremiAsignatura || d.asignaturaPrincipal || d.estamento,
+          tipoMovimiento: 'AUTORIZACION_DOCENTE_DTO_352',
+          propuestaGdpOrigen: prop,
+          horasVigentes: horasBase,
+          horasSolicitadas: horasSol,
+          deltaHoras: horasSol - horasBase,
+          fuentesSolicitadas: extraerFuentesDocente(d),
+          justificacionEscuela: justif,
+          estadoRevision: estadoRev,
+          creadoPor: actor
+        },
+        { usuario: actor }
+      );
+      clavesExistentes.add(`${d.id}_AUTORIZACION_DOCENTE_DTO_352`);
+      creadas++;
+    }
+  }
+
+  for (const a of asistentes) {
+    if (a.esVacanteNn || a.tipoVacante === 'NECESIDAD_ESCUELA') continue;
+    const est = estByRbd.get(a.rbd);
+    const nombreCompleto = `${a.nombres} ${a.apellidos}`.trim();
+    const horasBase = Number(a.horasVigentesAnterior ?? a.horasContrato ?? 0);
+    const horasSol = Number(a.horasContrato || 0);
+    const estadoRev = mapEstadoSancionAEstadoRevision(a.estadoSancionGdp);
+    const prop = (a.propuestaGdp || 'Continuidad').trim();
+    const tipoMov = clasificarPropuestaGdp(prop, horasBase, horasSol, true);
+
+    if (tipoMov && !clavesExistentes.has(`${a.id}_${tipoMov}`)) {
+      const esIndef =
+        (a.horasSubvencionGeneralIndefinido || 0) +
+          (a.horasSepIndefinido || 0) +
+          (a.horasPieIndefinido || 0) >
+        0;
+      await guardarSolicitudMovimientoDotacion(
+        {
+          periodo,
+          rbd: a.rbd,
+          nombreEstablecimiento: est?.nombre,
+          comuna: est?.comuna,
+          entidadTipo: 'ASISTENTE',
+          funcionarioId: a.id,
+          runFuncionario: a.run,
+          nombreFuncionario: nombreCompleto,
+          calidadJuridica: esIndef ? 'INDEFINIDO' : 'PLAZO_FIJO',
+          cargoOAsignatura: a.cargoFuncion || a.estamento,
+          tipoMovimiento: tipoMov,
+          propuestaGdpOrigen: prop,
+          horasVigentes: tipoMov === 'CONTRATO_NUEVO' ? 0 : horasBase,
+          horasSolicitadas: horasSol,
+          deltaHoras: tipoMov === 'CONTRATO_NUEVO' ? horasSol : horasSol - horasBase,
+          fuentesSolicitadas: extraerFuentesAsistente(a),
+          remuneracionMensualEstimada: a.remuneracionMensualApp || a.remuneracionMensual || 0,
+          accionPme: a.accionPmeSep || a.accionPme,
+          justificacionEscuela:
+            a.observacionesDirector?.trim() ||
+            a.observacionesPal?.trim() ||
+            `Propuesta GDP registrada en nómina asistentes (${prop}).`,
+          estadoRevision: estadoRev,
+          horasAprobadas: a.horasAprobadasGdp || undefined,
+          creadoPor: actor
+        },
+        { usuario: actor }
+      );
+      clavesExistentes.add(`${a.id}_${tipoMov}`);
+      creadas++;
+    }
+  }
+
+  return creadas;
 }

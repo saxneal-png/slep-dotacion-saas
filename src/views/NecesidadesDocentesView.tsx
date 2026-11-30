@@ -38,7 +38,8 @@ import {
   actualizarSolicitudMovimientoEscuela,
   detectarYRegistrarSolicitudesDocente,
   listarSolicitudesMovimientoDotacion,
-  retirarSolicitudMovimientoEscuela
+  retirarSolicitudMovimientoEscuela,
+  sincronizarSolicitudesDesdeNomina
 } from '../services/solicitudesDotacionService';
 import {
   actualizarNecesidadVacanteAsistente,
@@ -282,6 +283,12 @@ export const NecesidadesDocentesView: React.FC<NecesidadesDocentesViewProps> = (
   const cargarDatos = useCallback(async () => {
     setCargando(true);
     try {
+      await sincronizarSolicitudesDesdeNomina({
+        periodo: periodoActivo,
+        rbd: colegio.rbd,
+        establecimientos: [colegio],
+        usuarioActor
+      });
       const [docs, asts, todosDocsEscuela, sols, traslados] = await Promise.all([
         listarNecesidadesVacanteEscuela(colegio.rbd, periodoActivo),
         listarNecesidadesVacanteAsistente(colegio.rbd, periodoActivo),

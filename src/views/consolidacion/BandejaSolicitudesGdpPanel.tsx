@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   Check,
@@ -26,6 +26,7 @@ import {
   derivarSolicitudAMesaMovilidad,
   listarSolicitudesMovimientoDotacion,
   sancionarSolicitudDotacion,
+  sincronizarSolicitudesDesdeNomina,
   visarTecnicoSolicitudDotacion
 } from '../../services/solicitudesDotacionService';
 
@@ -92,10 +93,17 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
 
   const actorNombre = usuarioActual?.email || usuarioActual?.nombreCompleto || 'nivel_central';
   const rolActor = usuarioActual?.role;
+  const establecimientosRef = useRef(establecimientos);
+  establecimientosRef.current = establecimientos;
 
   const cargar = useCallback(async () => {
     setCargando(true);
     try {
+      await sincronizarSolicitudesDesdeNomina({
+        periodo: periodoActivo,
+        establecimientos: establecimientosRef.current,
+        usuarioActor: actorNombre
+      });
       const lista = await listarSolicitudesMovimientoDotacion({ periodo: periodoActivo });
       setSolicitudes(lista);
     } catch (err: any) {
@@ -103,7 +111,7 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
     } finally {
       setCargando(false);
     }
-  }, [periodoActivo]);
+  }, [periodoActivo, actorNombre]);
 
   useEffect(() => {
     void cargar();
