@@ -46,6 +46,7 @@ import { FiltroCarteraTerritorialBar } from '../components/FiltroCarteraTerritor
 import { DiagnosticoColegioCompleto } from '../services/dotacionCalculationService';
 import { ConsolidadorMasterView } from './ConsolidadorMasterView';
 import { BrechasPieParvulariaTerritorialPanel } from '../components/estadisticas/BrechasPieParvulariaTerritorialPanel';
+import { ImprocedenciasSepPieTerritorialPanel } from '../components/estadisticas/ImprocedenciasSepPieTerritorialPanel';
 
 interface EstadisticasViewProps {
   colegios: Establecimiento[];
@@ -124,7 +125,7 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
   onImportarCarteraSlep,
   onGuardarColegio
 }) => {
-  const [vistaModo, setVistaModo] = useState<'territorial' | 'intra_escuela' | 'consolidado_nomina' | 'brechas_pie_parvularia'>('territorial');
+  const [vistaModo, setVistaModo] = useState<'territorial' | 'intra_escuela' | 'consolidado_nomina' | 'brechas_pie_parvularia' | 'improcedencias_sep_pie'>('territorial');
   const [enfoqueEstamento, setEnfoqueEstamento] = useState<'consolidado' | 'docentes' | 'asistentes'>('consolidado');
   const [comunaFiltro, setComunaFiltro] = useState<string>('TODAS');
   const [busquedaColegioTabla, setBusquedaColegioTabla] = useState<string>('');
@@ -286,6 +287,18 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Brechas PIE &amp; Parvularia</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setVistaModo('improcedencias_sep_pie')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  vistaModo === 'improcedencias_sep_pie'
+                    ? 'bg-rose-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-700'
+                }`}
+              >
+                <AlertTriangle className="w-3.5 h-3.5" />
+                <span>Improcedencias PIE/SEP</span>
+              </button>
             </div>
 
             <button
@@ -360,6 +373,26 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* ========================================================================= */}
+      {/* MODO 5: IMPROCEDENCIAS FINANCIERAS PIE / SEP EN EL TERRITORIO            */}
+      {/* ========================================================================= */}
+      {vistaModo === 'improcedencias_sep_pie' && (
+        <div className="animate-in fade-in duration-200">
+          <ImprocedenciasSepPieTerritorialPanel
+            colegios={carteraFiltrada.colegiosFiltrados}
+            cursos={carteraFiltrada.cursosFiltrados}
+            docentes={carteraFiltrada.docentesFiltrados}
+            asignaciones={carteraFiltrada.asignacionesFiltradas}
+            periodoActivo={periodoActivo}
+            comunaFiltroInicial={comunaFiltro}
+            onAbrirColegio={est => {
+              onSelectColegio(est);
+              onNavegarColegio?.(est);
+            }}
+          />
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* MODO 4: BRECHAS TERRITORIALES PIE (DOCENTES / PAE) Y PARVULARIA          */}
