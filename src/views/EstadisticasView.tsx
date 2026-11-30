@@ -45,6 +45,7 @@ import {
 import { FiltroCarteraTerritorialBar } from '../components/FiltroCarteraTerritorialBar';
 import { DiagnosticoColegioCompleto } from '../services/dotacionCalculationService';
 import { ConsolidadorMasterView } from './ConsolidadorMasterView';
+import { BrechasPieParvulariaTerritorialPanel } from '../components/estadisticas/BrechasPieParvulariaTerritorialPanel';
 
 interface EstadisticasViewProps {
   colegios: Establecimiento[];
@@ -123,7 +124,7 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
   onImportarCarteraSlep,
   onGuardarColegio
 }) => {
-  const [vistaModo, setVistaModo] = useState<'territorial' | 'intra_escuela' | 'consolidado_nomina'>('territorial');
+  const [vistaModo, setVistaModo] = useState<'territorial' | 'intra_escuela' | 'consolidado_nomina' | 'brechas_pie_parvularia'>('territorial');
   const [enfoqueEstamento, setEnfoqueEstamento] = useState<'consolidado' | 'docentes' | 'asistentes'>('consolidado');
   const [comunaFiltro, setComunaFiltro] = useState<string>('TODAS');
   const [busquedaColegioTabla, setBusquedaColegioTabla] = useState<string>('');
@@ -273,6 +274,18 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
                 <Users className="w-3.5 h-3.5" />
                 <span>Consolidado &amp; Nómina (&gt;44h)</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setVistaModo('brechas_pie_parvularia')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  vistaModo === 'brechas_pie_parvularia'
+                    ? 'bg-purple-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Brechas PIE &amp; Parvularia</span>
+              </button>
             </div>
 
             <button
@@ -347,6 +360,27 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* ========================================================================= */}
+      {/* MODO 4: BRECHAS TERRITORIALES PIE (DOCENTES / PAE) Y PARVULARIA          */}
+      {/* ========================================================================= */}
+      {vistaModo === 'brechas_pie_parvularia' && (
+        <div className="animate-in fade-in duration-200">
+          <BrechasPieParvulariaTerritorialPanel
+            colegios={carteraFiltrada.colegiosFiltrados}
+            cursos={carteraFiltrada.cursosFiltrados}
+            docentes={carteraFiltrada.docentesFiltrados}
+            asistentes={carteraFiltrada.asistentesFiltrados}
+            asignaciones={carteraFiltrada.asignacionesFiltradas}
+            periodoActivo={periodoActivo}
+            comunaFiltroInicial={comunaFiltro}
+            onAbrirColegio={est => {
+              onSelectColegio(est);
+              onNavegarColegio?.(est);
+            }}
+          />
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* MODO 3: CONSOLIDADO TERRITORIAL, INCONSISTENCIAS (>44H) Y NÓMINAS        */}
