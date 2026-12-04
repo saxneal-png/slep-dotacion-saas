@@ -332,7 +332,30 @@ export interface EstadisticasColegioHoras {
     totalHorasSinAsignar: number;
     horasLibresDocente: number;
     horasComprometidasDocente: number;
+    horasContrataDoc: number;
+    horasTitularDoc: number;
+    horasLibresContrataDoc: number;
+    horasLibresTitularDoc: number;
+    sinFuncionTotal: boolean;
+    esImprocedenteSepPie: boolean;
+    deficitSubvencionGeneral: number;
   }[];
+
+  indicadoresDecision: {
+    horasLibresContrata: number;
+    docentesConLibresContrata: number;
+    horasLibresTitular: number;
+    docentesConLibresTitular: number;
+    docentesSinFuncionTotal: number;
+    horasSinFuncionTotal: number;
+    docentesSobreasignadosCount: number;
+    docentesImprocedenciaSepPieCount: number;
+    horasImprocedentesSepPie: number;
+    excesoHorasContrata8020: number;
+    tieneDesajusteInterno: boolean;
+    horasEfectivasPorCurso: number;
+    ratioAlumnosPorDocente: number;
+  };
 }
 
 export interface EstadisticasTerritorialesHoras {
@@ -457,7 +480,74 @@ export interface EstadisticasTerritorialesHoras {
       titularesHoras: number;
       contrataHoras: number;
       pctContrata: number;
+      horasLibresContrata: number;
+      horasLibresTitular: number;
+      horasLibresTotal: number;
+      deficitCurricular: number;
+      docentesSobreasignados: number;
+      horasSepSinAsignar: number;
+      horasPieSinAsignar: number;
+      horasSubvGenSinAsignar: number;
     };
+  };
+
+  indicadoresDecision: {
+    horasLibresContrataTotal: number;
+    docentesConLibresContrataTotal: number;
+    pctHolguraEnContrata: number;
+    horasLibresTitularTotal: number;
+    docentesConLibresTitularTotal: number;
+    docentesSinFuncionTotal: number;
+    horasSinFuncionTotal: number;
+    docentesSobreasignadosTotal: number;
+    colegiosConSobreasignacionCount: number;
+    docentesImprocedenciaSepPieTotal: number;
+    horasImprocedentesSepPieTotal: number;
+    colegiosIncumplen8020Count: number;
+    excesoHorasContrata8020Total: number;
+    colegiosConDeficitCurricularCount: number;
+    colegiosConDesajusteInternoCount: number;
+    colegiosConHolguraContrataCount: number;
+    colegiosSinDuplaCompletaCount: number;
+    topColegiosHolguraContrata: {
+      rbd: string;
+      nombre: string;
+      comuna: ComunaValleDiguillin;
+      horasLibresContrata: number;
+      horasLibresTitular: number;
+      horasLibresTotal: number;
+      docentesConLibresContrata: number;
+      porcentajeContrata: number;
+    }[];
+    topColegiosDeficitVsHolgura: {
+      rbd: string;
+      nombre: string;
+      comuna: ComunaValleDiguillin;
+      deficitAulaCurricular: number;
+      horasVacantesLibresTotal: number;
+      horasLibresContrata: number;
+      coberturaCurricularPorcentaje: number;
+      tieneDesajusteInterno: boolean;
+    }[];
+    docentesContrataSinFuncion: {
+      id: string;
+      rbd: string;
+      nombreColegio: string;
+      comuna: ComunaValleDiguillin;
+      run: string;
+      nombreCompleto: string;
+      estamento: string;
+      calidadJuridica: string;
+      horasContrato: number;
+      horasContrataDoc: number;
+      horasComprometidasDocente: number;
+      horasLibresContrataDoc: number;
+      horasLibresTitularDoc: number;
+      horasSepSinAsignar: number;
+      horasPieSinAsignar: number;
+      horasSubvGeneralSinAsignar: number;
+      sinFuncionTotal: boolean;
+    }[];
   };
 
   // Escuelas individuales procesadas
@@ -827,6 +917,15 @@ export function calcularEstadisticasColegio(
   let horasPieSinAsignarTotal = 0;
   let horasSubvGeneralSinAsignarTotal = 0;
   let totalMinutosLibresColegio = 0;
+  let totalMinutosLibresContrataColegio = 0;
+  let totalMinutosLibresTitularColegio = 0;
+  let docentesConLibresContrata = 0;
+  let docentesConLibresTitular = 0;
+  let docentesSinFuncionTotal = 0;
+  let totalMinutosSinFuncionTotal = 0;
+  let docentesSobreasignadosCount = 0;
+  let docentesImprocedenciaSepPieCount = 0;
+  let totalMinutosImprocedentesSepPie = 0;
 
   const desgloseDocentes = docentesDedup.map(doc => {
     const hContrato = Number(doc.horasContrato) || 0;
@@ -919,6 +1018,8 @@ export function calcularEstadisticasColegio(
       horasPieSinAsignar: pieSinAsignarDoc,
       horasSubvGenSinAsignar: subvGenSinAsignarDoc,
       totalHorasSinAsignar: totalSinAsignarDoc,
+      esImprocedenteFinanciamientoSepPie,
+      deficitSubvencionGeneral,
       isEducadoraParvulo
     } = integral;
 
@@ -937,6 +1038,31 @@ export function calcularEstadisticasColegio(
 
     const minLibresDoc = Math.round(horasLibresDocente * 60);
     totalMinutosLibresColegio += minLibresDoc;
+
+    // Desglose de holgura entre Contrata (optimizable) y Titular (planta) en minutos enteros
+    const horasContrataDoc = Number((sCon + spCon + pCon).toFixed(2));
+    const horasTitularDoc = Number((sTit + spTit + pTit).toFixed(2));
+    const minContrataDoc = Math.round(horasContrataDoc * 60);
+    const minLibresContrataDoc = Math.min(minLibresDoc, minContrataDoc);
+    const minLibresTitularDoc = Math.max(0, minLibresDoc - minLibresContrataDoc);
+    const horasLibresContrataDoc = Number((minLibresContrataDoc / 60).toFixed(2));
+    const horasLibresTitularDoc = Number((minLibresTitularDoc / 60).toFixed(2));
+
+    totalMinutosLibresContrataColegio += minLibresContrataDoc;
+    totalMinutosLibresTitularColegio += minLibresTitularDoc;
+    if (minLibresContrataDoc > 0) docentesConLibresContrata++;
+    if (minLibresTitularDoc > 0) docentesConLibresTitular++;
+
+    const sinFuncionTotal = hContrato > 0 && horasComprometidasDocente <= 0;
+    if (sinFuncionTotal) {
+      docentesSinFuncionTotal++;
+      totalMinutosSinFuncionTotal += Math.round(hContrato * 60);
+    }
+    if (estaSobreasignado) docentesSobreasignadosCount++;
+    if (esImprocedenteFinanciamientoSepPie) {
+      docentesImprocedenciaSepPieCount++;
+      totalMinutosImprocedentesSepPie += Math.round(deficitSubvencionGeneral * 60);
+    }
 
     horasSepSinAsignarTotal = Number((horasSepSinAsignarTotal + sepSinAsignarDoc).toFixed(2));
     horasPieSinAsignarTotal = Number((horasPieSinAsignarTotal + pieSinAsignarDoc).toFixed(2));
@@ -965,7 +1091,14 @@ export function calcularEstadisticasColegio(
       horasSubvGeneralSinAsignar: subvGenSinAsignarDoc,
       totalHorasSinAsignar: totalSinAsignarDoc,
       horasLibresDocente,
-      horasComprometidasDocente
+      horasComprometidasDocente,
+      horasContrataDoc,
+      horasTitularDoc,
+      horasLibresContrataDoc,
+      horasLibresTitularDoc,
+      sinFuncionTotal,
+      esImprocedenteSepPie: esImprocedenteFinanciamientoSepPie,
+      deficitSubvencionGeneral
     };
   });
 
@@ -1103,7 +1236,23 @@ export function calcularEstadisticasColegio(
       pieHoras: (pieTit + pieCon) + statsAsistentes.pieHoras
     },
 
-    desgloseDocentes
+    desgloseDocentes,
+
+    indicadoresDecision: {
+      horasLibresContrata: Number((totalMinutosLibresContrataColegio / 60).toFixed(2)),
+      docentesConLibresContrata,
+      horasLibresTitular: Number((totalMinutosLibresTitularColegio / 60).toFixed(2)),
+      docentesConLibresTitular,
+      docentesSinFuncionTotal,
+      horasSinFuncionTotal: Number((totalMinutosSinFuncionTotal / 60).toFixed(2)),
+      docentesSobreasignadosCount,
+      docentesImprocedenciaSepPieCount,
+      horasImprocedentesSepPie: Number((totalMinutosImprocedentesSepPie / 60).toFixed(2)),
+      excesoHorasContrata8020: Math.max(0, Number(((contrataHoras + reemplazantesHoras) - horasContratoTotal * 0.2).toFixed(2))),
+      tieneDesajusteInterno: deficitAulaCurricular > 0 && horasVacantesLibresTotal > 0,
+      horasEfectivasPorCurso: cursos.length > 0 ? Number((horasContratoTotal / cursos.length).toFixed(1)) : 0,
+      ratioAlumnosPorDocente: docentesDedup.length > 0 ? Number((totalMatricula / docentesDedup.length).toFixed(1)) : 0
+    }
   };
 }
 
@@ -1238,6 +1387,25 @@ export function calcularEstadisticasTerritoriales(
 
   const porComuna: EstadisticasTerritorialesHoras['porComuna'] = {};
 
+  let minLibresContrataTotal = 0;
+  let minLibresTitularTotal = 0;
+  let docentesConLibresContrataTotal = 0;
+  let docentesConLibresTitularTotal = 0;
+  let docentesSinFuncionTotalTerr = 0;
+  let minSinFuncionTotalTerr = 0;
+  let docentesSobreasignadosTotal = 0;
+  let colegiosConSobreasignacionCount = 0;
+  let docentesImprocedenciaSepPieTotal = 0;
+  let minImprocedentesSepPieTotal = 0;
+  let colegiosIncumplen8020Count = 0;
+  let excesoHorasContrata8020Total = 0;
+  let colegiosConDeficitCurricularCount = 0;
+  let colegiosConDesajusteInternoCount = 0;
+  let colegiosConHolguraContrataCount = 0;
+  let colegiosSinDuplaCompletaCount = 0;
+
+  const docentesContrataSinFuncion: EstadisticasTerritorialesHoras['indicadoresDecision']['docentesContrataSinFuncion'] = [];
+
   for (const st of porColegio) {
     totalMatricula += st.totalMatricula;
     totalCursos += st.totalCursos;
@@ -1320,7 +1488,15 @@ export function calcularEstadisticasTerritoriales(
         balanceLectivo: 0,
         titularesHoras: 0,
         contrataHoras: 0,
-        pctContrata: 0
+        pctContrata: 0,
+        horasLibresContrata: 0,
+        horasLibresTitular: 0,
+        horasLibresTotal: 0,
+        deficitCurricular: 0,
+        docentesSobreasignados: 0,
+        horasSepSinAsignar: 0,
+        horasPieSinAsignar: 0,
+        horasSubvGenSinAsignar: 0
       };
     }
     const pc = porComuna[com];
@@ -1342,7 +1518,105 @@ export function calcularEstadisticasTerritoriales(
     pc.titularesHoras += st.calidadJuridica.titularesHoras;
     pc.contrataHoras += (st.calidadJuridica.contrataHoras + st.calidadJuridica.reemplazantesHoras);
     pc.pctContrata = pc.docentesHoras > 0 ? Math.round((pc.contrataHoras / pc.docentesHoras) * 1000) / 10 : 0;
+
+    const ind = st.indicadoresDecision;
+    pc.horasLibresContrata = Number((pc.horasLibresContrata + ind.horasLibresContrata).toFixed(2));
+    pc.horasLibresTitular = Number((pc.horasLibresTitular + ind.horasLibresTitular).toFixed(2));
+    pc.horasLibresTotal = Number((pc.horasLibresTotal + st.horasVacantesLibresTotal).toFixed(2));
+    pc.deficitCurricular = Number((pc.deficitCurricular + st.deficitAulaCurricular).toFixed(2));
+    pc.docentesSobreasignados += ind.docentesSobreasignadosCount;
+    pc.horasSepSinAsignar = Number((pc.horasSepSinAsignar + st.horasSepSinAsignarTotal).toFixed(2));
+    pc.horasPieSinAsignar = Number((pc.horasPieSinAsignar + st.horasPieSinAsignarTotal).toFixed(2));
+    pc.horasSubvGenSinAsignar = Number((pc.horasSubvGenSinAsignar + st.horasSubvGeneralSinAsignarTotal).toFixed(2));
+
+    minLibresContrataTotal += Math.round(ind.horasLibresContrata * 60);
+    minLibresTitularTotal += Math.round(ind.horasLibresTitular * 60);
+    docentesConLibresContrataTotal += ind.docentesConLibresContrata;
+    docentesConLibresTitularTotal += ind.docentesConLibresTitular;
+    docentesSinFuncionTotalTerr += ind.docentesSinFuncionTotal;
+    minSinFuncionTotalTerr += Math.round(ind.horasSinFuncionTotal * 60);
+    docentesSobreasignadosTotal += ind.docentesSobreasignadosCount;
+    if (ind.docentesSobreasignadosCount > 0) colegiosConSobreasignacionCount++;
+    docentesImprocedenciaSepPieTotal += ind.docentesImprocedenciaSepPieCount;
+    minImprocedentesSepPieTotal += Math.round(ind.horasImprocedentesSepPie * 60);
+    if (!st.calidadJuridica.cumpleNorma8020) {
+      colegiosIncumplen8020Count++;
+      excesoHorasContrata8020Total = Number((excesoHorasContrata8020Total + ind.excesoHorasContrata8020).toFixed(2));
+    }
+    if (st.deficitAulaCurricular > 0) colegiosConDeficitCurricularCount++;
+    if (ind.tieneDesajusteInterno) colegiosConDesajusteInternoCount++;
+    if (ind.horasLibresContrata > 0) colegiosConHolguraContrataCount++;
+    if (!as.duplaPsicosocial.tienePsicologo || !as.duplaPsicosocial.tieneTrabajadorSocial) {
+      colegiosSinDuplaCompletaCount++;
+    }
+
+    for (const d of st.desgloseDocentes) {
+      if (d.horasLibresContrataDoc > 0) {
+        docentesContrataSinFuncion.push({
+          id: d.id,
+          rbd: st.rbd,
+          nombreColegio: st.nombre,
+          comuna: st.comuna,
+          run: d.run,
+          nombreCompleto: d.nombreCompleto,
+          estamento: d.estamento,
+          calidadJuridica: d.calidadJuridica,
+          horasContrato: d.horasContrato,
+          horasContrataDoc: d.horasContrataDoc,
+          horasComprometidasDocente: d.horasComprometidasDocente,
+          horasLibresContrataDoc: d.horasLibresContrataDoc,
+          horasLibresTitularDoc: d.horasLibresTitularDoc,
+          horasSepSinAsignar: d.horasSepSinAsignar,
+          horasPieSinAsignar: d.horasPieSinAsignar,
+          horasSubvGeneralSinAsignar: d.horasSubvGeneralSinAsignar,
+          sinFuncionTotal: d.sinFuncionTotal
+        });
+      }
+    }
   }
+
+  docentesContrataSinFuncion.sort((a, b) => {
+    if (b.horasLibresContrataDoc !== a.horasLibresContrataDoc) {
+      return b.horasLibresContrataDoc - a.horasLibresContrataDoc;
+    }
+    if (a.sinFuncionTotal !== b.sinFuncionTotal) {
+      return a.sinFuncionTotal ? -1 : 1;
+    }
+    return a.nombreCompleto.localeCompare(b.nombreCompleto, 'es');
+  });
+
+  const topColegiosHolguraContrata = porColegio
+    .filter(c => c.indicadoresDecision.horasLibresContrata > 0)
+    .map(c => ({
+      rbd: c.rbd,
+      nombre: c.nombre,
+      comuna: c.comuna,
+      horasLibresContrata: c.indicadoresDecision.horasLibresContrata,
+      horasLibresTitular: c.indicadoresDecision.horasLibresTitular,
+      horasLibresTotal: c.horasVacantesLibresTotal,
+      docentesConLibresContrata: c.indicadoresDecision.docentesConLibresContrata,
+      porcentajeContrata: c.calidadJuridica.porcentajeContrata
+    }))
+    .sort((a, b) => b.horasLibresContrata - a.horasLibresContrata)
+    .slice(0, 12);
+
+  const topColegiosDeficitVsHolgura = porColegio
+    .filter(c => c.deficitAulaCurricular > 0 || c.horasVacantesLibresTotal > 0)
+    .map(c => ({
+      rbd: c.rbd,
+      nombre: c.nombre,
+      comuna: c.comuna,
+      deficitAulaCurricular: c.deficitAulaCurricular,
+      horasVacantesLibresTotal: c.horasVacantesLibresTotal,
+      horasLibresContrata: c.indicadoresDecision.horasLibresContrata,
+      coberturaCurricularPorcentaje: c.coberturaCurricularPorcentaje,
+      tieneDesajusteInterno: c.indicadoresDecision.tieneDesajusteInterno
+    }));
+
+  const horasLibresContrataTotal = Number((minLibresContrataTotal / 60).toFixed(2));
+  const horasLibresTitularTotal = Number((minLibresTitularTotal / 60).toFixed(2));
+  const horasSinFuncionTotalTerr = Number((minSinFuncionTotalTerr / 60).toFixed(2));
+  const horasImprocedentesSepPieTotal = Number((minImprocedentesSepPieTotal / 60).toFixed(2));
 
   const horasNoLectivasTotal = Number((minutosNoLectivosGlobalTotal / 60).toFixed(4));
   const horasRecreosTotal = Number((minutosRecreoGlobalTotal / 60).toFixed(4));
@@ -1472,6 +1746,31 @@ export function calcularEstadisticasTerritoriales(
     porcentajeRecreoGlobal: pctRecreo,
     porcentajeInstitucionalGlobal: pctInst,
     porcentajeVacantesGlobal: pctVac,
+
+    indicadoresDecision: {
+      horasLibresContrataTotal,
+      docentesConLibresContrataTotal,
+      pctHolguraEnContrata: horasVacantesLibresRounded > 0
+        ? Math.min(100, Math.round((horasLibresContrataTotal / horasVacantesLibresRounded) * 100))
+        : 0,
+      horasLibresTitularTotal,
+      docentesConLibresTitularTotal,
+      docentesSinFuncionTotal: docentesSinFuncionTotalTerr,
+      horasSinFuncionTotal: horasSinFuncionTotalTerr,
+      docentesSobreasignadosTotal,
+      colegiosConSobreasignacionCount,
+      docentesImprocedenciaSepPieTotal,
+      horasImprocedentesSepPieTotal,
+      colegiosIncumplen8020Count,
+      excesoHorasContrata8020Total,
+      colegiosConDeficitCurricularCount,
+      colegiosConDesajusteInternoCount,
+      colegiosConHolguraContrataCount,
+      colegiosSinDuplaCompletaCount,
+      topColegiosHolguraContrata,
+      topColegiosDeficitVsHolgura,
+      docentesContrataSinFuncion
+    },
 
     porComuna,
     porColegio

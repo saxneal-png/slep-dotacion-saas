@@ -593,3 +593,209 @@ describe('Servicio de Estadísticas y Auditoría de Dotación de Personal SLEP',
     expect(resSinVtfNiNoCont.horasNoContinuidadAsistentes).toBe(44);
   });
 });
+
+describe('Indicadores ejecutivos de decisión (Holgura Contrata vs Titular, Desajuste Interno y Riesgos)', () => {
+  const colegioBase: Establecimiento = {
+    id: 'col-dec-1',
+    rbd: '7777',
+    nombre: 'Escuela Decisión Estratégica',
+    comuna: 'Bulnes',
+    regimen: 'JEC',
+    porcentajePrioritarios: 60,
+    director: 'Directora Test'
+  };
+
+  const cursoBase: CursoSae[] = [
+    {
+      id: 'cur-dec-1',
+      rbd: '7777',
+      nivel: '5° Básico',
+      letra: 'A',
+      regimen: 'JEC',
+      cupoSae: 35,
+      matriculaProyectada: 30,
+      alumnosNeet: 0,
+      alumnosNeep: 0
+    }
+  ];
+
+  it('debe identificar 44h a Contrata sin función cuando un docente 100% Contrata no tiene asignaciones', () => {
+    const docentes: Docente[] = [
+      {
+        id: 'd-con-libre',
+        rbd: '7777',
+        run: '12.345.678-9',
+        nombres: 'Docente',
+        apellidos: 'Contrata Ocioso',
+        calidadJuridica: 'CONTRATA',
+        estamento: 'DOCENTE_AULA',
+        horasContrato: 44,
+        horasSubvencionGeneralContrata: 44
+      }
+    ];
+
+    const stats = calcularEstadisticasColegio(colegioBase, cursoBase, docentes, [], []);
+    const d = stats.desgloseDocentes[0];
+
+    expect(d.horasContrataDoc).toBe(44);
+    expect(d.horasTitularDoc).toBe(0);
+    expect(d.horasLibresDocente).toBe(44);
+    expect(d.horasLibresContrataDoc).toBe(44);
+    expect(d.horasLibresTitularDoc).toBe(0);
+    expect(d.sinFuncionTotal).toBe(true);
+
+    expect(stats.indicadoresDecision.horasLibresContrata).toBe(44);
+    expect(stats.indicadoresDecision.docentesConLibresContrata).toBe(1);
+    expect(stats.indicadoresDecision.horasLibresTitular).toBe(0);
+    expect(stats.indicadoresDecision.docentesSinFuncionTotal).toBe(1);
+    expect(stats.indicadoresDecision.horasSinFuncionTotal).toBe(44);
+    expect(stats.indicadoresDecision.tieneDesajusteInterno).toBe(true);
+  });
+
+  it('debe imputar la holgura primero a Contrata y el excedente a Titular en contratos mixtos', () => {
+    const docentes: Docente[] = [
+      {
+        id: 'd-mix-parcial',
+        rbd: '7777',
+        run: '13.111.111-1',
+        nombres: 'Mixto',
+        apellidos: 'Parcial',
+        calidadJuridica: 'TITULAR',
+        estamento: 'DOCENTE_AULA',
+        horasContrato: 44,
+        horasSubvencionGeneralTitular: 30,
+        horasSubvencionGeneralContrata: 14
+      },
+      {
+        id: 'd-mix-mayor',
+        rbd: '7777',
+        run: '14.222.222-2',
+        nombres: 'Mixto',
+        apellidos: 'Mayor',
+        calidadJuridica: 'TITULAR',
+        estamento: 'DOCENTE_AULA',
+        horasContrato: 44,
+        horasSubvencionGeneralTitular: 30,
+        horasSubvencionGeneralContrata: 14,
+        horasDirectivas: 24
+      }
+    ];
+
+    // d-mix-parcial: 29 HA en 65/35 equivalen a 33h de contrato comprometidas -> 11h libres (< 14h Contrata)
+    // d-mix-mayor: 24h directivas comprometidas -> 20h libres (14h Contrata + 6h Titular)
+    const asigs: AsignacionHoraria[] = [
+      {
+        id: 'asig-mix-1',
+        rbd: '7777',
+        cursoId: 'cur-dec-1',
+        docenteId: 'd-mix-parcial',
+        asignatura: 'Lenguaje y Comunicación',
+        horasPedagogicasAula: 29
+      }
+    ];
+
+    const stats = calcularEstadisticasColegio(colegioBase, cursoBase, docentes, asigs, []);
+    const parcial = stats.desgloseDocentes.find(x => x.id === 'd-mix-parcial')!;
+    const mayor = stats.desgloseDocentes.find(x => x.id === 'd-mix-mayor')!;
+
+    expect(parcial.horasLibresDocente).toBe(11);
+    expect(parcial.horasLibresContrataDoc).toBe(11);
+    expect(parcial.horasLibresTitularDoc).toBe(0);
+    expect(parcial.sinFuncionTotal).toBe(false);
+
+    expect(mayor.horasLibresDocente).toBe(20);
+    expect(mayor.horasLibresContrataDoc).toBe(14);
+    expect(mayor.horasLibresTitularDoc).toBe(6);
+    expect(mayor.sinFuncionTotal).toBe(false);
+  });
+
+  it('debe asignar 0h libres a Contrata cuando el docente es 100% Titular', () => {
+    const docentes: Docente[] = [
+      {
+        id: 'd-tit-libre',
+        rbd: '7777',
+        run: '15.333.333-3',
+        nombres: 'Docente',
+        apellidos: 'Titular Libre',
+        calidadJuridica: 'TITULAR',
+        estamento: 'DOCENTE_AULA',
+        horasContrato: 30,
+        horasSubvencionGeneralTitular: 30
+      }
+    ];
+
+    const stats = calcularEstadisticasColegio(colegioBase, cursoBase, docentes, [], []);
+    const d = stats.desgloseDocentes[0];
+
+    expect(d.horasLibresDocente).toBe(30);
+    expect(d.horasLibresContrataDoc).toBe(0);
+    expect(d.horasLibresTitularDoc).toBe(30);
+    expect(stats.indicadoresDecision.horasLibresContrata).toBe(0);
+    expect(stats.indicadoresDecision.horasLibresTitular).toBe(30);
+  });
+
+  it('debe consolidar indicadoresDecision territoriales, por comuna y topColegiosHolguraContrata', () => {
+    const col2: Establecimiento = {
+      id: 'col-dec-2',
+      rbd: '8888',
+      nombre: 'Escuela Chillán Sur',
+      comuna: 'Chillán',
+      regimen: 'JEC',
+      porcentajePrioritarios: 50,
+      director: 'Director 2'
+    };
+
+    const cursos2: CursoSae[] = [
+      ...cursoBase,
+      {
+        id: 'cur-dec-2',
+        rbd: '8888',
+        nivel: '6° Básico',
+        letra: 'A',
+        regimen: 'JEC',
+        cupoSae: 35,
+        matriculaProyectada: 28,
+        alumnosNeet: 0,
+        alumnosNeep: 0
+      }
+    ];
+
+    const docentesTerr: Docente[] = [
+      {
+        id: 'dt-1',
+        rbd: '7777',
+        run: '16.111.111-1',
+        nombres: 'Ana',
+        apellidos: 'Contrata',
+        calidadJuridica: 'CONTRATA',
+        estamento: 'DOCENTE_AULA',
+        horasContrato: 44,
+        horasSubvencionGeneralContrata: 44
+      },
+      {
+        id: 'dt-2',
+        rbd: '8888',
+        run: '17.222.222-2',
+        nombres: 'Luis',
+        apellidos: 'Titular',
+        calidadJuridica: 'TITULAR',
+        estamento: 'DOCENTE_AULA',
+        horasContrato: 30,
+        horasSubvencionGeneralTitular: 30
+      }
+    ];
+
+    const terr = calcularEstadisticasTerritoriales([colegioBase, col2], cursos2, docentesTerr, [], []);
+
+    expect(terr.indicadoresDecision.horasLibresContrataTotal).toBe(44);
+    expect(terr.indicadoresDecision.horasLibresTitularTotal).toBe(30);
+    expect(terr.indicadoresDecision.pctHolguraEnContrata).toBe(59);
+    expect(terr.indicadoresDecision.docentesContrataSinFuncion).toHaveLength(1);
+    expect(terr.indicadoresDecision.docentesContrataSinFuncion[0].rbd).toBe('7777');
+    expect(terr.indicadoresDecision.topColegiosHolguraContrata).toHaveLength(1);
+    expect(terr.indicadoresDecision.topColegiosHolguraContrata[0].rbd).toBe('7777');
+    expect(terr.porComuna['Bulnes'].horasLibresContrata).toBe(44);
+    expect(terr.porComuna['Chillán'].horasLibresTitular).toBe(30);
+    expect(terr.indicadoresDecision.colegiosConDesajusteInternoCount).toBe(2);
+  });
+});

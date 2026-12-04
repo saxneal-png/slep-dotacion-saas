@@ -23,7 +23,8 @@ import {
   Briefcase,
   UserCheck,
   HeartHandshake,
-  Award
+  Award,
+  Target
 } from 'lucide-react';
 import {
   Establecimiento,
@@ -47,6 +48,7 @@ import { DiagnosticoColegioCompleto } from '../services/dotacionCalculationServi
 import { ConsolidadorMasterView } from './ConsolidadorMasterView';
 import { BrechasPieParvulariaTerritorialPanel } from '../components/estadisticas/BrechasPieParvulariaTerritorialPanel';
 import { ImprocedenciasSepPieTerritorialPanel } from '../components/estadisticas/ImprocedenciasSepPieTerritorialPanel';
+import { TableroDecisionesKpiPanel } from '../components/estadisticas/TableroDecisionesKpiPanel';
 
 interface EstadisticasViewProps {
   colegios: Establecimiento[];
@@ -125,7 +127,7 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
   onImportarCarteraSlep,
   onGuardarColegio
 }) => {
-  const [vistaModo, setVistaModo] = useState<'territorial' | 'intra_escuela' | 'consolidado_nomina' | 'brechas_pie_parvularia' | 'improcedencias_sep_pie'>('territorial');
+  const [vistaModo, setVistaModo] = useState<'territorial' | 'tablero_decisiones' | 'intra_escuela' | 'consolidado_nomina' | 'brechas_pie_parvularia' | 'improcedencias_sep_pie'>('territorial');
   const [enfoqueEstamento, setEnfoqueEstamento] = useState<'consolidado' | 'docentes' | 'asistentes'>('consolidado');
   const [comunaFiltro, setComunaFiltro] = useState<string>('TODAS');
   const [busquedaColegioTabla, setBusquedaColegioTabla] = useState<string>('');
@@ -253,6 +255,18 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setVistaModo('tablero_decisiones')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  vistaModo === 'tablero_decisiones'
+                    ? 'bg-amber-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Target className="w-3.5 h-3.5" />
+                <span>KPIs &amp; Decisiones</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setVistaModo('intra_escuela')}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
                   vistaModo === 'intra_escuela'
@@ -369,7 +383,9 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
           </div>
 
           <div className="text-[11px] text-slate-400 font-mono">
-            {vistaModo === 'territorial' ? carteraFiltrada.colegiosFiltrados.length : colegios.length} establecimientos • {statsTerritoriales.totalDocentesPlanta} docentes • {statsTerritoriales.asistentesTerritorio.totalAsistentes} asistentes
+            {vistaModo === 'territorial' || vistaModo === 'tablero_decisiones'
+              ? carteraFiltrada.colegiosFiltrados.length
+              : colegios.length} establecimientos • {statsTerritoriales.totalDocentesPlanta} docentes • {statsTerritoriales.asistentesTerritorio.totalAsistentes} asistentes
           </div>
         </div>
       </div>
@@ -432,6 +448,36 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
             onRecargarDatos={onRecargarDatos}
             onGuardarColegio={onGuardarColegio}
             modoVista="analitica"
+          />
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODO 1B: TABLERO EJECUTIVO DE KPIs & TOMA DE DECISIONES                   */}
+      {/* ========================================================================= */}
+      {vistaModo === 'tablero_decisiones' && (
+        <div className="space-y-6 animate-in fade-in duration-200">
+          <FiltroCarteraTerritorialBar
+            categoriasSeleccionadas={categoriasSeleccionadas}
+            onChangeCategorias={setCategoriasSeleccionadas}
+            incluirNoContinuidad={incluirNoContinuidad}
+            onChangeIncluirNoContinuidad={setIncluirNoContinuidad}
+            conteosPorCategoria={carteraFiltrada.conteosPorCategoria}
+            conteoNoContinuidadDocentes={carteraFiltrada.conteoNoContinuidadDocentes}
+            horasNoContinuidadDocentes={carteraFiltrada.horasNoContinuidadDocentes}
+            conteoNoContinuidadAsistentes={carteraFiltrada.conteoNoContinuidadAsistentes}
+            horasNoContinuidadAsistentes={carteraFiltrada.horasNoContinuidadAsistentes}
+          />
+          <TableroDecisionesKpiPanel
+            statsTerritoriales={statsTerritoriales}
+            colegios={carteraFiltrada.colegiosFiltrados}
+            periodoActivo={periodoActivo}
+            comunaFiltroInicial={comunaFiltro}
+            onAbrirColegio={est => {
+              onSelectColegio(est);
+              setVistaModo('intra_escuela');
+            }}
+            onIrAImprocedencias={() => setVistaModo('improcedencias_sep_pie')}
           />
         </div>
       )}
@@ -726,6 +772,9 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
                   </div>
                   <span className="text-[11px] text-amber-700 mt-0.5 block font-semibold">
                     {statsTerritoriales.porcentajeVacantesGlobal}% contrato sin función asignada
+                  </span>
+                  <span className="text-[10px] text-amber-800/90 mt-1 block font-mono">
+                    Contrata: {formatearHorasExactas(statsTerritoriales.indicadoresDecision.horasLibresContrataTotal)} • Titular: {formatearHorasExactas(statsTerritoriales.indicadoresDecision.horasLibresTitularTotal)}
                   </span>
                 </div>
               </div>
@@ -1195,8 +1244,37 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
                   <span className="text-[11px] text-amber-700 mt-0.5 block font-semibold">
                     {statsColegioActivo.porcentajeVacantes}% sin función asignada
                   </span>
+                  <span className="text-[10px] text-amber-800/90 mt-1 block font-mono">
+                    Contrata: {formatearHorasExactas(statsColegioActivo.indicadoresDecision.horasLibresContrata)} • Titular: {formatearHorasExactas(statsColegioActivo.indicadoresDecision.horasLibresTitular)}
+                  </span>
                 </div>
               </div>
+
+              {(statsColegioActivo.indicadoresDecision.horasLibresContrata > 0 ||
+                statsColegioActivo.indicadoresDecision.docentesSobreasignadosCount > 0 ||
+                statsColegioActivo.indicadoresDecision.tieneDesajusteInterno) && (
+                <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                  <div className="flex items-center gap-2 font-semibold flex-wrap">
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                    <span>Alertas de decisión escolar:</span>
+                    {statsColegioActivo.indicadoresDecision.horasLibresContrata > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 font-mono text-[11px]">
+                        Contrata sin función: {formatearHorasExactas(statsColegioActivo.indicadoresDecision.horasLibresContrata)} ({statsColegioActivo.indicadoresDecision.docentesConLibresContrata} doc.)
+                      </span>
+                    )}
+                    {statsColegioActivo.indicadoresDecision.tieneDesajusteInterno && (
+                      <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-900 border border-sky-300 font-mono text-[11px]">
+                        Desajuste interno: déficit {statsColegioActivo.deficitAulaCurricular} HA con holgura disponible
+                      </span>
+                    )}
+                    {statsColegioActivo.indicadoresDecision.docentesSobreasignadosCount > 0 && (
+                      <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-900 border border-rose-300 font-mono text-[11px]">
+                        Sobreasignados: {statsColegioActivo.indicadoresDecision.docentesSobreasignadosCount} doc.
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Medidor de Cuadre de Jornada Escolar Intra-Escuela */}
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm space-y-3">
