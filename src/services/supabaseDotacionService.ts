@@ -644,6 +644,26 @@ export class SupabaseDotacionService {
     return Boolean(error) && (error.code === 'PGRST204' || error.code === '42703');
   }
 
+  private static esErrorRls(error: any): boolean {
+    if (!error) return false;
+    const msg = String(error.message || error || '').toLowerCase();
+    return error.code === '42501' || msg.includes('row-level security') || msg.includes('código rls 42501');
+  }
+
+  private static formatSupabaseError(contexto: string, error: any, rbds?: string[]): string {
+    if (this.esErrorRls(error)) {
+      const cleanRbds = Array.from(new Set((rbds || []).map(r => (r || '').trim()).filter(Boolean)));
+      const rbdInfo =
+        cleanRbds.length === 1
+          ? `el establecimiento RBD ${cleanRbds[0]}`
+          : cleanRbds.length > 1
+            ? `los establecimientos (${cleanRbds.slice(0, 5).join(', ')}${cleanRbds.length > 5 ? ', ...' : ''})`
+            : 'este establecimiento';
+      return `Sin permisos de escritura en la nube para ${rbdInfo}. Verifique que el establecimiento pertenezca a su cartera o equipo supervisado en Usuarios y que no exista una Pausa UATP activa. (Código RLS 42501)`;
+    }
+    return `Error Supabase ${contexto}: ${error?.message || error}`;
+  }
+
   private static stripDocenteVacanteNnColumns(row: Record<string, any>): Record<string, any> {
     const {
       es_vacante_nn: _ev,
@@ -805,6 +825,9 @@ export class SupabaseDotacionService {
         await this.guardarEstablecimientosBatch(nuevosEstablecimientos);
       }
     } catch (err) {
+      if (this.esErrorRls(err)) {
+        throw err;
+      }
       console.warn('[SupabaseDotacionService] Error asegurando establecimientos:', err);
     }
   }
@@ -899,7 +922,7 @@ export class SupabaseDotacionService {
       }
 
       console.error('Error Supabase guardarEstablecimiento:', error);
-      throw new Error(`Error Supabase guardarEstablecimiento: ${error.message}`);
+      throw new Error(this.formatSupabaseError('guardarEstablecimiento', error, [est.rbd]));
     }
   }
 
@@ -926,7 +949,7 @@ export class SupabaseDotacionService {
         }
 
         console.error('Error Supabase guardarEstablecimientosBatch:', error);
-        throw new Error(`Error Supabase guardarEstablecimientosBatch: ${error.message}`);
+        throw new Error(this.formatSupabaseError('guardarEstablecimientosBatch', error, establecimientos.map(e => e.rbd)));
       }
     }
   }
@@ -985,7 +1008,7 @@ export class SupabaseDotacionService {
     const { error } = await supabase.from('salas_infraestructura').upsert(mapSalaToDb(sala), { onConflict: 'id' });
     if (error) {
       console.error('Error Supabase guardarSala:', error);
-      throw new Error(`Error Supabase guardarSala: ${error.message}`);
+      throw new Error(this.formatSupabaseError('guardarSala', error, [sala.rbd]));
     }
   }
 
@@ -1006,7 +1029,7 @@ export class SupabaseDotacionService {
     }
     if (error) {
       console.error('Error Supabase guardarCurso:', error);
-      throw new Error(`Error Supabase guardarCurso: ${error.message}`);
+      throw new Error(this.formatSupabaseError('guardarCurso', error, [curso.rbd]));
     }
   }
 
@@ -1022,7 +1045,7 @@ export class SupabaseDotacionService {
       }
       if (error) {
         console.error('Error Supabase guardarCursosBatch:', error);
-        throw new Error(`Error Supabase guardarCursosBatch: ${error.message}`);
+        throw new Error(this.formatSupabaseError('guardarCursosBatch', error, cursos.map(c => c.rbd)));
       }
     }
   }
@@ -1058,7 +1081,7 @@ export class SupabaseDotacionService {
         }
       }
       console.error('[SupabaseDotacionService] Error guardarDocente:', error);
-      throw new Error(`Error Supabase guardarDocente: ${error.message}`);
+      throw new Error(this.formatSupabaseError('guardarDocente', error, [docente.rbd]));
     }
   }
 
@@ -1092,7 +1115,7 @@ export class SupabaseDotacionService {
           }
         }
         console.error('[SupabaseDotacionService] Error guardarDocentesBatch:', error);
-        throw new Error(`Error Supabase guardarDocentesBatch: ${error.message}`);
+        throw new Error(this.formatSupabaseError('guardarDocentesBatch', error, slice.map(d => d.rbd)));
       }
     }
   }
@@ -1110,7 +1133,7 @@ export class SupabaseDotacionService {
     const { error } = await supabase.from('asignaciones_horarias').upsert(mapAsignacionToDb(asignacion), { onConflict: 'id' });
     if (error) {
       console.error('Error Supabase guardarAsignacion:', error);
-      throw new Error(`Error Supabase guardarAsignacion: ${error.message}`);
+      throw new Error(this.formatSupabaseError('guardarAsignacion', error, [asignacion.rbd]));
     }
   }
 
@@ -1123,7 +1146,7 @@ export class SupabaseDotacionService {
       const { error } = await supabase.from('asignaciones_horarias').upsert(chunk, { onConflict: 'id' });
       if (error) {
         console.error('Error Supabase guardarAsignacionesBatch:', error);
-        throw new Error(`Error Supabase guardarAsignacionesBatch: ${error.message}`);
+        throw new Error(this.formatSupabaseError('guardarAsignacionesBatch', error, asignaciones.map(a => a.rbd)));
       }
     }
   }

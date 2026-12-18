@@ -1,6 +1,6 @@
 import { RolId, UsuarioSistema } from '../../types/authTypes';
 import { getDb, persistDb } from '../dbCore';
-import { esRolNivelCentral, normalizarRol } from '../../security/rolesDefinitions';
+import { esRolNivelCentral, normalizarRol, obtenerRolesEfectivosUsuario } from '../../security/rolesDefinitions';
 import { supabase, isSupabaseEnabled } from '../../services/supabaseClient';
 import { SupabaseDotacionService } from '../../services/supabaseDotacionService';
 
@@ -271,7 +271,7 @@ export async function guardarUsuarioDb(
     // Sincronizar tabla relacional asesor_cartera en Supabase
     try {
       await supabase.from('asesor_cartera').delete().eq('usuario_id', u.id);
-      if ((u.role === 'asesor_uatp' || u.role === 'coordinador_uatp') && carteraArr.length > 0) {
+      if (obtenerRolesEfectivosUsuario(u).some(r => r === 'asesor_uatp' || r === 'coordinador_uatp') && carteraArr.length > 0) {
         await SupabaseDotacionService.asegurarEstablecimientosExisten(carteraArr);
         const rowsCartera = carteraArr.map(rbd => ({
           usuario_id: u.id,
@@ -404,7 +404,7 @@ export async function guardarUsuariosBatchDb(usuarios: UsuarioSistema[], skipClo
             }
           }
           for (const u of usuarios) {
-            if (u.role === 'asesor_uatp' || u.role === 'coordinador_uatp') {
+            if (obtenerRolesEfectivosUsuario(u).some(r => r === 'asesor_uatp' || r === 'coordinador_uatp')) {
               const carteraArr = (u.carteraRbds || []).map(String).filter(Boolean);
               await supabase.from('asesor_cartera').delete().eq('usuario_id', u.id);
               if (carteraArr.length > 0) {
