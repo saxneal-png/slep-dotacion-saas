@@ -87,6 +87,20 @@ export function esDocenteEducadoraParvulos(doc: Docente): boolean {
 }
 
 /**
+ * Calcula los minutos lectivos cronológicos exactos de una asignación dictada por una Educadora de Párvulos:
+ * - En cursos de Educación Parvularia (o co-docencia parvularia / sin curso): 60 minutos por hora (DTO 306).
+ * - En cursos de otros niveles (Básica / Media): 45 minutos por Hora Pedagógica (HA Ley 20.903).
+ */
+export function calcularMinutosLectivosEducadoraAsig(
+  asig: AsignacionHoraria,
+  curso: CursoSae | undefined,
+  horasAsig: number
+): number {
+  const esParv = Boolean((curso && esNivelParvulario(curso.nivel)) || asig.esCoDocenciaParvularia || !curso);
+  return Math.round(horasAsig * (esParv ? 60 : 45));
+}
+
+/**
  * Identifica a una Educadora Diferencial / Docente PIE (incluso si fue importada históricamente como DOCENTE_AULA).
  */
 export function esDocenteEducacionEspecialPie(doc: Docente): boolean {
@@ -923,10 +937,17 @@ export function auditarCargaDocenteIntegral(
   });
 
   if (isEducadoraParvuloDoc) {
+    const minsEducadora60 = asigsDocenciaAulaEfectiva
+      .filter(a => esCurso60ParvORegular(cursosMap.get(a.cursoId)))
+      .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursosMap.get(a.cursoId), getHorasAulaLectivaAsig(a)), 0);
+    const minsEducadora65 = asigsDocenciaAulaEfectiva
+      .filter(a => !esCurso60ParvORegular(cursosMap.get(a.cursoId)))
+      .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursosMap.get(a.cursoId), getHorasAulaLectivaAsig(a)), 0);
+
     const regCap: '65_35' | '60_40' =
-      ha60_40 > ha65_35
+      minsEducadora60 > minsEducadora65
         ? '60_40'
-        : ha65_35 > 0
+        : minsEducadora65 > 0
         ? '65_35'
         : regimenParvularioPredominante;
     const tramoCap = horasParaDocenciaAula > 0 ? obtenerTramoMineduc(horasParaDocenciaAula, regCap) : null;
@@ -936,18 +957,18 @@ export function auditarCargaDocenteIntegral(
     const limiteArt69Min = doc.aplicaArticulo69 ? 24 * 60 : Number.POSITIVE_INFINITY;
     const minsCapFinal = Math.min(minsCapBase, limiteArt69Min);
 
-    if (ha65_35 > 0 || ha60_40 > 0) {
-      const match65 = buscarContratoMinimoParvulariaPorMinutos(Math.round(ha65_35 * 60), '65_35');
-      const match60 = buscarContratoMinimoParvulariaPorMinutos(Math.round(ha60_40 * 60), '60_40');
+    if (minsEducadora65 > 0 || minsEducadora60 > 0) {
+      const match65 = buscarContratoMinimoParvulariaPorMinutos(minsEducadora65, '65_35');
+      const match60 = buscarContratoMinimoParvulariaPorMinutos(minsEducadora60, '60_40');
       const reqAulaParv = match65.horasContrato + match60.horasContrato;
       const contratoCalcParv = reqAulaParv + pieCronologicas + sepExentasCronologicas + horasInstitucionalesSubvGen;
       const saldoParv = Number((hContrato - contratoCalcParv).toFixed(2));
       const minHnlParv = match65.minutosHnl + match60.minutosHnl;
       const minRecParv = match65.minutosRecreo + match60.minutosRecreo;
       const minAulaTablaParv = match65.minutosAula + match60.minutosAula;
-      const totalHorasAulaParv = ha65_35 + ha60_40;
+      const totalMinsAulaParv = minsEducadora65 + minsEducadora60;
       const pctRealParv = horasParaDocenciaAula > 0
-        ? Math.round((totalHorasAulaParv / horasParaDocenciaAula) * 1000) / 10
+        ? Math.round((totalMinsAulaParv / (horasParaDocenciaAula * 60)) * 1000) / 10
         : 0;
       const pctLimiteParv = regCap === '60_40' ? 60 : 65;
 
@@ -959,7 +980,7 @@ export function auditarCargaDocenteIntegral(
         contratoPonderado60_40: match60.horasContrato,
         contratoCalculadoTotal: contratoCalcParv,
         saldoHoras: saldoParv,
-        esInfractorExcesoLectivo: saldoParv < 0 || Boolean(doc.aplicaArticulo69 && totalHorasAulaParv > 24.05),
+        esInfractorExcesoLectivo: saldoParv < 0 || Boolean(doc.aplicaArticulo69 && totalMinsAulaParv > 24 * 60 + 3),
         porcentajeLectivoReal: pctRealParv,
         porcentajeLimitePonderado: pctLimiteParv,
         minutosLectivosTablaTotal: minAulaTablaParv,
@@ -1005,11 +1026,21 @@ export function auditarCargaDocenteIntegral(
     .reduce((s, a) => s + (a.horasPedagogicasAula || 0), 0);
 
   const pedCurricularTitular = pedCurricular65 + pedCurricular60;
+  const minsCurricularEduc65 = isEducadoraParvuloDoc
+    ? asigsCurricularesTitulares
+        .filter(a => !esCurso60ParvORegular(cursosMap.get(a.cursoId)))
+        .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursosMap.get(a.cursoId), a.horasPedagogicasAula || 0), 0)
+    : 0;
+  const minsCurricularEduc60 = isEducadoraParvuloDoc
+    ? asigsCurricularesTitulares
+        .filter(a => esCurso60ParvORegular(cursosMap.get(a.cursoId)))
+        .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursosMap.get(a.cursoId), a.horasPedagogicasAula || 0), 0)
+    : 0;
   const reqSubvGenDoc =
     (pedCurricularTitular > 0
       ? isEducadoraParvuloDoc
-        ? buscarContratoMinimoParvulariaPorMinutos(Math.round(pedCurricular65 * 60), '65_35').horasContrato +
-          buscarContratoMinimoParvulariaPorMinutos(Math.round(pedCurricular60 * 60), '60_40').horasContrato
+        ? buscarContratoMinimoParvulariaPorMinutos(minsCurricularEduc65, '65_35').horasContrato +
+          buscarContratoMinimoParvulariaPorMinutos(minsCurricularEduc60, '60_40').horasContrato
         : buscarContratoMinimoPorTabla(pedCurricular65, '65_35') +
           buscarContratoMinimoPorTabla(pedCurricular60, '60_40')
       : 0) + horasInstitucionalesSubvGen;

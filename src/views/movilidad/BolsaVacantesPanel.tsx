@@ -1,10 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
   Building2,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
   Eye,
   GraduationCap,
+  Layers,
+  Package,
   Search,
   ShieldAlert,
   Sparkles,
@@ -28,6 +34,11 @@ import {
   ResumenAsignaturasVacante,
   inferirFuenteVacante
 } from './movilidadHelpers';
+import {
+  ModoAgrupacionVacantes,
+  agruparVacantesBolsa,
+  evaluarPaqueteHorasSeleccionado
+} from './bolsaVacantesAgrupador';
 
 export interface BolsaVacantesPanelProps {
   vacantesFiltradas: Docente[];
@@ -93,6 +104,256 @@ export const BolsaVacantesPanel: React.FC<BolsaVacantesPanelProps> = ({
   origenSeleccionado,
   onAbrirHomologacionTp
 }) => {
+  const [modoAgrupacion, setModoAgrupacion] = useState<ModoAgrupacionVacantes>('NINGUNA');
+  const [gruposColapsados, setGruposColapsados] = useState<Set<string>>(() => new Set());
+  const [paqueteIds, setPaqueteIds] = useState<string[]>([]);
+  const [copiadoPaquete, setCopiadoPaquete] = useState(false);
+
+  const gruposVacantes = useMemo(
+    () =>
+      agruparVacantesBolsa({
+        vacantes: vacantesFiltradas,
+        modo: modoAgrupacion,
+        colegiosByRbd,
+        asignaturasPorCubrirPorVacante
+      }),
+    [vacantesFiltradas, modoAgrupacion, colegiosByRbd, asignaturasPorCubrirPorVacante]
+  );
+
+  const vacantesPaquete = useMemo(() => {
+    const idSet = new Set(paqueteIds);
+    return vacantesFiltradas.filter(v => idSet.has(v.id));
+  }, [vacantesFiltradas, paqueteIds]);
+
+  const evalPaquete = useMemo(
+    () => evaluarPaqueteHorasSeleccionado(vacantesPaquete, colegiosByRbd),
+    [vacantesPaquete, colegiosByRbd]
+  );
+
+  const toggleVacantePaquete = (id: string) => {
+    setPaqueteIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const agregarGrupoAPaquete = (vacantesGrupo: Docente[]) => {
+    setPaqueteIds(prev => {
+      const next = new Set(prev);
+      for (const v of vacantesGrupo) next.add(v.id);
+      return Array.from(next);
+    });
+  };
+
+  const toggleGrupoColapsado = (clave: string) => {
+    setGruposColapsados(prev => {
+      const next = new Set(prev);
+      if (next.has(clave)) next.delete(clave);
+      else next.add(clave);
+      return next;
+    });
+  };
+
+  const handleCopiarPaquete = async () => {
+    if (!evalPaquete.textoResumen) return;
+    try {
+      await navigator.clipboard.writeText(evalPaquete.textoResumen);
+      setCopiadoPaquete(true);
+      setTimeout(() => setCopiadoPaquete(false), 2000);
+    } catch {
+      setCopiadoPaquete(false);
+    }
+  };
+
+  const renderTarjetaVacante = (v: Docente) => {
+    const est = colegiosByRbd.get(v.rbd);
+    const tipo: TipoVacanteDocente = v.tipoVacante || 'NN_DETECTADO';
+    const tipoMeta = ETIQUETAS_TIPO_VACANTE[tipo];
+    const fuente = inferirFuenteVacante(v);
+    const seleccionada = vacanteDestinoId === v.id;
+    const enPaquete = paqueteIds.includes(v.id);
+    const esAsistenteCargo = v.id.startsWith('vac_ast_');
+    const esCargoDoc = !esAsistenteCargo && esVacanteCargoDocente(v);
+    const esCargo = esAsistenteCargo || esCargoDoc;
+    const resumenAsig = esCargo ? undefined : asignaturasPorCubrirPorVacante.get(v.id);
+    const directas = resumenAsig?.directas || [];
+    const deficit = resumenAsig?.deficitEstablecimiento || [];
+    const esTp = !esCargo && esVacanteTecnicoProfesional(v, est);
+    const homologacionHabilitada = Boolean(origenSeleccionado) || esTp;
+
+    return (
+      <div
+        key={v.id}
+        role="button"
+        tabIndex={0}
+        onClick={() => onSelectVacanteDestino(seleccionada ? '' : v.id)}
+        onKeyDown={e => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelectVacanteDestino(seleccionada ? '' : v.id);
+          }
+        }}
+        className={`w-full text-left p-3 rounded-xl border transition-all space-y-1.5 cursor-pointer ${
+          seleccionada
+            ? 'bg-indigo-50/80 border-indigo-500 ring-1 ring-indigo-300 shadow-xs'
+            : enPaquete
+            ? 'bg-amber-50/50 border-amber-400 ring-1 ring-amber-200'
+            : v.vacanteCondicional
+            ? 'bg-rose-50/30 border-rose-200 hover:border-rose-300'
+            : 'bg-white border-slate-200 hover:border-slate-300'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={e => {
+                e.stopPropagation();
+                toggleVacantePaquete(v.id);
+              }}
+              title={enPaquete ? 'Quitar del paquete de horas' : 'Sumar al paquete de horas'}
+              className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 transition-colors ${
+                enPaquete
+                  ? 'bg-amber-600 border-amber-600 text-white'
+                  : 'bg-white border-slate-300 text-transparent hover:border-amber-500'
+              }`}
+            >
+              <Check className="w-3 h-3 stroke-[3]" />
+            </button>
+            <div className="min-w-0">
+              <div className="text-xs font-black text-slate-900">
+                {v.asignaturaPrincipal || `${v.nombres} ${v.apellidos}`}
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {est?.nombre || `RBD ${v.rbd}`}{' '}
+                {est?.comuna ? `· ${est.comuna}` : ''}
+              </div>
+            </div>
+          </div>
+          <span className="px-2 py-0.5 rounded-lg bg-slate-900 text-white text-[11px] font-black tabular-nums shrink-0">
+            {v.horasContrato}h
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+          <span
+            className={`px-1.5 py-0.5 rounded font-bold border ${tipoMeta.className}`}
+          >
+            {tipoMeta.label}
+          </span>
+          {esAsistenteCargo ? (
+            <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-900 border border-teal-300 font-black">
+              Asistente Ley 21.109{v.funcionPrincipal ? ` · ${v.funcionPrincipal}` : ''}
+            </span>
+          ) : esCargoDoc ? (
+            <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-900 border border-purple-300 font-black">
+              Cargo Directivo / UTP
+            </span>
+          ) : (
+            <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold">
+              Horas Aula
+            </span>
+          )}
+          <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
+            {fuente === 'SUBVENCION_GENERAL' ? 'Subv. General' : fuente}
+          </span>
+          {esTp && (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-100 text-purple-900 border border-purple-300 font-black">
+              <GraduationCap className="w-3 h-3" />
+              <span>EMTP / TP</span>
+            </span>
+          )}
+          <span className="font-mono text-slate-400">{v.run}</span>
+        </div>
+
+        {/* Asignaturas por cubrir */}
+        {(directas.length > 0 || deficit.length > 0) && (
+          <div className="pt-1 space-y-1">
+            <div className="flex flex-wrap gap-1">
+              {directas.slice(0, 3).map((d, idx) => (
+                <span
+                  key={`${v.id}-dir-${idx}`}
+                  className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold tabular-nums"
+                >
+                  {d.asignatura} · {d.horasPedagogicas} HA ({d.cursoNombre})
+                </span>
+              ))}
+              {directas.length === 0 &&
+                deficit.slice(0, 3).map((def, idx) => (
+                  <span
+                    key={`${v.id}-def-${idx}`}
+                    className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold tabular-nums"
+                  >
+                    Déficit: {def.asignatura} ({def.horasPorCubrir} HA)
+                  </span>
+                ))}
+            </div>
+          </div>
+        )}
+
+        {v.vacanteCondicional && (
+          <div className="px-2 py-1 rounded-lg bg-rose-100 text-rose-900 border border-rose-300 text-[10px] font-black flex items-center gap-1">
+            <AlertTriangle className="w-3 h-3 shrink-0" />
+            <span>Condicional — Solo Cobertura Transitoria</span>
+          </div>
+        )}
+
+        {v.justificacionVacante && (
+          <p className="text-[10px] text-slate-600 line-clamp-2">
+            {v.justificacionVacante}
+          </p>
+        )}
+
+        <div className="pt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={e => {
+                e.stopPropagation();
+                onVerAsignaturasModal(v);
+              }}
+              className="inline-flex items-center gap-1 text-[10px] font-black text-indigo-700 hover:text-indigo-900 hover:underline"
+            >
+              <Eye className="w-3 h-3" />
+              <span>
+                Ver asignaturas por cubrir (
+                {directas.length > 0
+                  ? `${directas.length} asig.`
+                  : `${deficit.length} déficit`}
+                )
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!homologacionHabilitada}
+              title={
+                !homologacionHabilitada
+                  ? 'Selecciona primero un funcionario origen en Columna 1'
+                  : 'Analizar homologación curricular Técnico-Profesional (Decretos 352/452/954) con Gemini'
+              }
+              onClick={e => {
+                e.stopPropagation();
+                onAbrirHomologacionTp(v);
+              }}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-colors ${
+                !homologacionHabilitada
+                  ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                  : esTp
+                  ? 'bg-purple-600 hover:bg-purple-700 text-white border-purple-700 shadow-xs'
+                  : 'bg-purple-50 hover:bg-purple-100 text-purple-800 border-purple-200'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Homologación TP (Gemini)</span>
+            </button>
+          </div>
+
+          <span className="text-[10px] font-semibold text-slate-400">
+            {seleccionada ? '✓ Seleccionada' : 'Clic para elegir'}
+          </span>
+        </div>
+      </div>
+    );
+  };
+
   return (
     <section className="xl:col-span-4 card-elevated p-4 space-y-3">
       <div className="flex items-center justify-between gap-2">
@@ -100,6 +361,9 @@ export const BolsaVacantesPanel: React.FC<BolsaVacantesPanelProps> = ({
           <Building2 className="w-4 h-4 text-amber-600" />
           <span>3. Bolsa de Vacantes NN ({vacantesFiltradas.length})</span>
         </h2>
+        <span className="text-[11px] font-bold text-slate-500 tabular-nums">
+          {vacantesFiltradas.reduce((s, v) => s + Number(v.horasContrato || 0), 0)}h total
+        </span>
       </div>
 
       {/* Filtros de Vacantes */}
@@ -180,184 +444,144 @@ export const BolsaVacantesPanel: React.FC<BolsaVacantesPanelProps> = ({
             <option value="PIE">PIE</option>
           </select>
         </div>
+
+        {/* Barra de Agrupación para Paquetes de Horas */}
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 shrink-0">
+            <Layers className="w-3.5 h-3.5 text-indigo-600" />
+            <span>Agrupar por:</span>
+          </label>
+          <select
+            aria-label="Agrupar vacantes por"
+            value={modoAgrupacion}
+            onChange={e => setModoAgrupacion(e.target.value as ModoAgrupacionVacantes)}
+            className="flex-1 px-2.5 py-1.5 text-[11px] font-bold bg-indigo-50/70 text-indigo-950 border border-indigo-200 rounded-lg"
+          >
+            <option value="NINGUNA">Sin agrupar (lista plana)</option>
+            <option value="ASIGNATURA_MODULO">Asignatura / Módulo (territorio)</option>
+            <option value="ASIGNATURA_COMUNA">Asignatura / Módulo + Comuna</option>
+            <option value="COMUNA">Comuna</option>
+            <option value="ESTABLECIMIENTO">Establecimiento (RBD)</option>
+            <option value="FUENTE">Fuente de Financiamiento</option>
+          </select>
+        </div>
       </div>
 
-      {/* Lista de Tarjetas Clickeables */}
+      {/* Armador de Paquete de Horas */}
+      {evalPaquete.cantidad > 0 && (
+        <div
+          className={`p-3 rounded-xl border space-y-1.5 ${
+            evalPaquete.excede44h
+              ? 'bg-rose-50 border-rose-300 text-rose-950'
+              : 'bg-amber-50 border-amber-300 text-amber-950'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-black">
+              <Package className="w-4 h-4 shrink-0" />
+              <span>
+                Paquete en armado: {evalPaquete.cantidad} vacante(s) ·{' '}
+                <span className="tabular-nums">{evalPaquete.totalHoras}h / 44h</span>
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleCopiarPaquete()}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-[10px] font-bold text-slate-800"
+              >
+                <Copy className="w-3 h-3" />
+                <span>{copiadoPaquete ? 'Copiado' : 'Copiar'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaqueteIds([])}
+                className="px-2 py-1 rounded-lg bg-white/80 hover:bg-white border border-slate-300 text-[10px] font-bold text-slate-700"
+              >
+                Limpiar
+              </button>
+            </div>
+          </div>
+          <div className="text-[11px] flex flex-wrap gap-x-3 gap-y-0.5 tabular-nums">
+            <span>
+              {evalPaquete.excede44h
+                ? `Excede tope 44h por ${evalPaquete.totalHoras - 44}h`
+                : `Disponibles hasta 44h: ${evalPaquete.horasDisponiblesHasta44}h`}
+            </span>
+            <span>
+              {evalPaquete.establecimientosDistintos} establecimiento(s)
+              {evalPaquete.requiereItinerancia ? ' (Itinerancia)' : ''}
+            </span>
+            {evalPaquete.comunasDistintas.length > 0 && (
+              <span>Comunas: {evalPaquete.comunasDistintas.join(', ')}</span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Lista de Tarjetas / Grupos */}
       <div className="space-y-2 max-h-[600px] overflow-y-auto pr-1">
         {vacantesFiltradas.length === 0 ? (
           <div className="p-6 text-center text-xs text-slate-400">
             No hay vacantes NN que coincidan con los filtros actuales.
           </div>
+        ) : modoAgrupacion === 'NINGUNA' ? (
+          vacantesFiltradas.map(renderTarjetaVacante)
         ) : (
-          vacantesFiltradas.map(v => {
-            const est = colegiosByRbd.get(v.rbd);
-            const tipo: TipoVacanteDocente = v.tipoVacante || 'NN_DETECTADO';
-            const tipoMeta = ETIQUETAS_TIPO_VACANTE[tipo];
-            const fuente = inferirFuenteVacante(v);
-            const seleccionada = vacanteDestinoId === v.id;
-            const esAsistenteCargo = v.id.startsWith('vac_ast_');
-            const esCargoDoc = !esAsistenteCargo && esVacanteCargoDocente(v);
-            const esCargo = esAsistenteCargo || esCargoDoc;
-            const resumenAsig = esCargo ? undefined : asignaturasPorCubrirPorVacante.get(v.id);
-            const directas = resumenAsig?.directas || [];
-            const deficit = resumenAsig?.deficitEstablecimiento || [];
-            const esTp = !esCargo && esVacanteTecnicoProfesional(v, est);
-            const homologacionHabilitada = Boolean(origenSeleccionado) || esTp;
-
+          gruposVacantes.map(g => {
+            const colapsado = gruposColapsados.has(g.clave);
             return (
               <div
-                key={v.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => onSelectVacanteDestino(seleccionada ? '' : v.id)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectVacanteDestino(seleccionada ? '' : v.id);
-                  }
-                }}
-                className={`w-full text-left p-3 rounded-xl border transition-all space-y-1.5 cursor-pointer ${
-                  seleccionada
-                    ? 'bg-indigo-50/80 border-indigo-500 ring-1 ring-indigo-300 shadow-xs'
-                    : v.vacanteCondicional
-                    ? 'bg-rose-50/30 border-rose-200 hover:border-rose-300'
-                    : 'bg-white border-slate-200 hover:border-slate-300'
-                }`}
+                key={g.clave}
+                className="rounded-xl border border-slate-200 bg-slate-50/70 overflow-hidden"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-black text-slate-900">
-                      {v.asignaturaPrincipal || `${v.nombres} ${v.apellidos}`}
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      {est?.nombre || `RBD ${v.rbd}`}{' '}
-                      {est?.comuna ? `· ${est.comuna}` : ''}
-                    </div>
-                  </div>
-                  <span className="px-2 py-0.5 rounded-lg bg-slate-900 text-white text-[11px] font-black tabular-nums shrink-0">
-                    {v.horasContrato}h
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-                  <span
-                    className={`px-1.5 py-0.5 rounded font-bold border ${tipoMeta.className}`}
+                <div className="px-3 py-2 bg-slate-100/90 border-b border-slate-200 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleGrupoColapsado(g.clave)}
+                    className="flex items-center gap-1.5 text-left min-w-0 flex-1"
                   >
-                    {tipoMeta.label}
-                  </span>
-                  {esAsistenteCargo ? (
-                    <span className="px-1.5 py-0.5 rounded bg-teal-100 text-teal-900 border border-teal-300 font-black">
-                      Asistente Ley 21.109{v.funcionPrincipal ? ` · ${v.funcionPrincipal}` : ''}
-                    </span>
-                  ) : esCargoDoc ? (
-                    <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-900 border border-purple-300 font-black">
-                      Cargo Directivo / UTP
-                    </span>
-                  ) : (
-                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold">
-                      Horas Aula
-                    </span>
-                  )}
-                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">
-                    {fuente === 'SUBVENCION_GENERAL' ? 'Subv. General' : fuente}
-                  </span>
-                  {esTp && (
-                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-purple-100 text-purple-900 border border-purple-300 font-black">
-                      <GraduationCap className="w-3 h-3" />
-                      <span>EMTP / TP</span>
-                    </span>
-                  )}
-                  <span className="font-mono text-slate-400">{v.run}</span>
-                </div>
-
-                {/* Asignaturas por cubrir */}
-                {(directas.length > 0 || deficit.length > 0) && (
-                  <div className="pt-1 space-y-1">
-                    <div className="flex flex-wrap gap-1">
-                      {directas.slice(0, 3).map((d, idx) => (
-                        <span
-                          key={`${v.id}-dir-${idx}`}
-                          className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-bold tabular-nums"
-                        >
-                          {d.asignatura} · {d.horasPedagogicas} HA (
-                          {d.cursoNombre})
-                        </span>
-                      ))}
-                      {directas.length === 0 &&
-                        deficit.slice(0, 3).map((def, idx) => (
-                          <span
-                            key={`${v.id}-def-${idx}`}
-                            className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200 text-[10px] font-bold tabular-nums"
-                          >
-                            Déficit: {def.asignatura} ({def.horasPorCubrir} HA)
-                          </span>
-                        ))}
+                    {colapsado ? (
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-black text-slate-900 truncate">
+                        {g.titulo}
+                      </div>
+                      <div className="text-[10px] text-slate-500">
+                        {g.vacantes.length} vacante(s) · {g.totalEstablecimientos} escuela(s)
+                        {g.comunas.length > 0 ? ` · ${g.comunas.join(', ')}` : ''}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  </button>
 
-                {v.vacanteCondicional && (
-                  <div className="px-2 py-1 rounded-lg bg-rose-100 text-rose-900 border border-rose-300 text-[10px] font-black flex items-center gap-1">
-                    <AlertTriangle className="w-3 h-3 shrink-0" />
-                    <span>Condicional — Solo Cobertura Transitoria</span>
-                  </div>
-                )}
-
-                {v.justificacionVacante && (
-                  <p className="text-[10px] text-slate-600 line-clamp-2">
-                    {v.justificacionVacante}
-                  </p>
-                )}
-
-                <div className="pt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={e => {
-                        e.stopPropagation();
-                        onVerAsignaturasModal(v);
-                      }}
-                      className="inline-flex items-center gap-1 text-[10px] font-black text-indigo-700 hover:text-indigo-900 hover:underline"
-                    >
-                      <Eye className="w-3 h-3" />
-                      <span>
-                        Ver asignaturas por cubrir (
-                        {directas.length > 0
-                          ? `${directas.length} asig.`
-                          : `${deficit.length} déficit`}
-                        )
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!homologacionHabilitada}
-                      title={
-                        !homologacionHabilitada
-                          ? 'Selecciona primero un funcionario origen en Columna 1'
-                          : 'Analizar homologación curricular Técnico-Profesional (Decretos 352/452/954) con Gemini'
-                      }
-                      onClick={e => {
-                        e.stopPropagation();
-                        onAbrirHomologacionTp(v);
-                      }}
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold border transition-colors ${
-                        !homologacionHabilitada
-                          ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
-                          : esTp
-                          ? 'bg-purple-600 hover:bg-purple-700 text-white border-purple-700 shadow-xs'
-                          : 'bg-purple-50 hover:bg-purple-100 text-purple-800 border-purple-200'
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-black tabular-nums border ${
+                        g.sugerenciaPaquete.tipo === 'COMBINABLE_44H'
+                          ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                          : g.sugerenciaPaquete.tipo === 'EXCEDE_44H'
+                          ? 'bg-amber-100 text-amber-950 border-amber-300'
+                          : 'bg-white text-slate-700 border-slate-300'
                       }`}
                     >
-                      <Sparkles className="w-3 h-3" />
-                      <span>Homologación TP (Gemini)</span>
+                      {g.sugerenciaPaquete.etiqueta}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => agregarGrupoAPaquete(g.vacantes)}
+                      className="px-2 py-0.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold"
+                      title="Agregar todas las vacantes de este grupo al armador de paquetes"
+                    >
+                      + Paquete
                     </button>
                   </div>
-
-                  <span className="text-[10px] font-semibold text-slate-400">
-                    {seleccionada ? '✓ Seleccionada' : 'Clic para elegir'}
-                  </span>
                 </div>
+                {!colapsado && (
+                  <div className="p-2 space-y-2">{g.vacantes.map(renderTarjetaVacante)}</div>
+                )}
               </div>
             );
           })

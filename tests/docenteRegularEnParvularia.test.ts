@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { AsignacionHoraria, CursoSae, Docente, Establecimiento } from '../src/types';
 import { auditarCargaDocenteIntegral, esDocenteEducadoraParvulos } from '../src/services/auditoriaDocenteService';
+import { calcularDiagnosticoColegio, obtenerDocentesConsolidadosTerritorio } from '../src/services/dotacionCalculationService';
 import { homologarDocenteAPal } from '../src/services/depHomologationEngine';
 
 describe('Docentes de Aula Regular en cursos de Educación Parvularia (cálculo en 45 min)', () => {
@@ -121,5 +122,71 @@ describe('Docentes de Aula Regular en cursos de Educación Parvularia (cálculo 
     expect(filasPal[0].nivel).toBe('Educación Básica');
     expect(filasPal[0].proporcionHa).toBe('65/35');
     expect(filasPal[0].hrsLectivasBasica).toBe(4);
+  });
+
+  it('calcula exactamente en 60m (Parvularia) + 45m (Básica) a una Educadora de Párvulos con carga mixta en todos los servicios', () => {
+    const educadoraMixta: Docente = {
+      id: 'doc-edparv-mix',
+      rbd: '3971',
+      run: '17.222.333-4',
+      nombres: 'María',
+      apellidos: 'Parvularia Mixta',
+      estamento: 'EDUCADORA_PARVULO',
+      esEducadoraParvulo: true,
+      calidadJuridica: 'TITULAR',
+      horasContrato: 32,
+      horasSubvencionGeneralTitular: 32
+    };
+
+    const asigsMixta: AsignacionHoraria[] = [
+      {
+        id: 'a-ed-kinder',
+        rbd: '3971',
+        cursoId: kinder.id,
+        docenteId: educadoraMixta.id,
+        asignatura: 'Lenguaje Verbal',
+        horasPedagogicasAula: 18 // 18h * 60m = 1080 min
+      },
+      {
+        id: 'a-ed-1b',
+        rbd: '3971',
+        cursoId: primeroBasico.id,
+        docenteId: educadoraMixta.id,
+        asignatura: 'Artes Visuales',
+        horasPedagogicasAula: 4 // 4 HA * 45m = 180 min
+      }
+    ];
+
+    const cursosMix: CursoSae[] = [
+      { ...kinder, regimenProporcion: '65_35' },
+      primeroBasico
+    ];
+    const cursosMap = new Map<string, CursoSae>(cursosMix.map(c => [c.id, c]));
+
+    // 1. Auditoría integral: 1080 + 180 = 1260 min (21h cronológicas) -> en tabla oficial 65/35 equivale exactamente a 32h de contrato (y nunca 34h)
+    const audit = auditarCargaDocenteIntegral(educadoraMixta, asigsMixta, [], cursosMap, 75);
+    expect(audit.isEducadoraParvulo).toBe(true);
+    expect(audit.auditDoc.req65_35).toBe(32);
+    expect(audit.auditDoc.contratoCalculadoTotal).toBe(32);
+    expect(audit.auditDoc.saldoHoras).toBe(0);
+    expect(audit.auditDoc.esInfractorExcesoLectivo).toBe(false);
+    // Porcentaje lectivo real: 21h cron / 32h = 65.6% (1260 min de 1920 min, nunca 22/32 = 68.8%)
+    expect(audit.auditDoc.porcentajeLectivoReal).toBe(65.6);
+
+    // 2. Consolidado territorial (Balanza / Ficha Detalle)
+    const consolidado = obtenerDocentesConsolidadosTerritorio([colegio], [educadoraMixta], asigsMixta, cursosMix);
+    const contrato = consolidado[0]?.contratos[0];
+    expect(contrato).toBeDefined();
+    expect(contrato?.contratoCalculadoTotal).toBe(32);
+    expect(contrato?.saldoHoras).toBe(0);
+    expect(contrato?.esInfractorExcesoLectivo).toBe(false);
+    expect(contrato?.porcentajeLectivoReal).toBe(65.6);
+
+    // 3. Diagnóstico colegio (sin alertas falsas de sobreasignación y con 0 horas vacantes = 32h cubiertas exactas)
+    const diag = calcularDiagnosticoColegio(colegio, [], cursosMix, [educadoraMixta], asigsMixta);
+    expect(diag.balanzaGeneral.sobreasignacionesAlertas.length).toBe(0);
+    expect(diag.estadoDocentes[0]?.estaSobreasignado).toBe(false);
+    expect(diag.estadoDocentes[0]?.horasVacantes).toBe(0);
+    expect(diag.estadoDocentes[0]?.horasSubvGeneralSinAsignar).toBe(0);
   });
 });

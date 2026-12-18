@@ -2293,17 +2293,24 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
     const totalHorasFueraAula = desgloseHorasFueraAula.horasExentasTotales;
 
     // Contrato Requerido por Aula según Tablas Oficiales Mineduc
-    // 1. Aula Regular Básica/Media (45 min)
-    const reqContratoRegular65 = buscarContratoMinimoPorTabla(haLectivas65, '65_35');
-    const reqContratoRegular60 = buscarContratoMinimoPorTabla(haLectivas60, '60_40');
-    // 2. Aula Parvularia DTO 306 (60 min)
-    const lookupParv65 = buscarContratoMinimoParvulariaPorMinutos(minsAulaParvularia65, '65_35');
-    const lookupParv60 = buscarContratoMinimoParvulariaPorMinutos(minsAulaParvularia60, '60_40');
-    const reqContratoParv65 = lookupParv65.horasContrato;
-    const reqContratoParv60 = lookupParv60.horasContrato;
+    // Para Educadoras de Párvulos con horas mixtas (Parvularia 60m + Básica/Media 45m),
+    // se unifican los minutos cronológicos por tramo antes de consultar la tabla oficial para evitar doble redondeo.
+    const minsTotalEduc65 = minsAulaParvularia65 + Math.round(haLectivas65 * 45);
+    const minsTotalEduc60 = minsAulaParvularia60 + Math.round(haLectivas60 * 45);
 
-    const reqContrato65 = reqContratoRegular65 + reqContratoParv65;
-    const reqContrato60 = reqContratoRegular60 + reqContratoParv60;
+    const lookupEduc65 = esEducadora
+      ? buscarContratoMinimoParvulariaPorMinutos(minsTotalEduc65, '65_35')
+      : null;
+    const lookupEduc60 = esEducadora
+      ? buscarContratoMinimoParvulariaPorMinutos(minsTotalEduc60, '60_40')
+      : null;
+
+    const reqContrato65 = esEducadora && lookupEduc65
+      ? lookupEduc65.horasContrato
+      : buscarContratoMinimoPorTabla(haLectivas65, '65_35');
+    const reqContrato60 = esEducadora && lookupEduc60
+      ? lookupEduc60.horasContrato
+      : buscarContratoMinimoPorTabla(haLectivas60, '60_40');
     const reqContratoAulaTotal = reqContrato65 + reqContrato60;
 
     // Tope máximo de horas de aula (60m) que la educadora puede hacer con su jornada contratada disponible
@@ -2322,8 +2329,8 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
 
     // Auditoría multitramo oficial para recreos y HNL
     const auditRegular = calcularAuditoriaDocenteMultitramo({
-      horasAula65_35: haLectivas65,
-      horasAula60_40: haLectivas60,
+      horasAula65_35: esEducadora ? 0 : haLectivas65,
+      horasAula60_40: esEducadora ? 0 : haLectivas60,
       horasPieCronologicas: desgloseHorasFueraAula.pieCronologicas,
       horasTallerSepExento: desgloseHorasFueraAula.sepExentasCronologicas,
       horasPieSepCronologicas: Math.round((desgloseHorasFueraAula.pieCronologicas + desgloseHorasFueraAula.sepExentasCronologicas) * 10) / 10,
@@ -2332,8 +2339,12 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
       aplicaArticulo69: Boolean(docente.aplicaArticulo69)
     });
 
-    const minutosRecreoTotal = auditRegular.minutosRecreoTotal + lookupParv65.minutosRecreo + lookupParv60.minutosRecreo;
-    const minutosHnlTotal = auditRegular.minutosHnlTotal + lookupParv65.minutosHnl + lookupParv60.minutosHnl;
+    const minutosRecreoTotal = esEducadora && lookupEduc65 && lookupEduc60
+      ? lookupEduc65.minutosRecreo + lookupEduc60.minutosRecreo
+      : auditRegular.minutosRecreoTotal;
+    const minutosHnlTotal = esEducadora && lookupEduc65 && lookupEduc60
+      ? lookupEduc65.minutosHnl + lookupEduc60.minutosHnl
+      : auditRegular.minutosHnlTotal;
 
     return {
       isDocenteDiferencial,
@@ -2561,15 +2572,20 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
             <span className="text-[10px] uppercase font-bold text-slate-400 block mb-0.5">
               1. Horas Aula {esEducadora ? '(60m)' : '(45m)'}
             </span>
-            <div className="flex items-baseline gap-1">
+            <div className="flex items-baseline gap-1 flex-wrap">
               <span className={`text-lg font-black ${esEducadora ? 'text-teal-700' : 'text-indigo-700'}`}>
                 {esEducadora 
                   ? (resumenCargaHoraria.totalHorasAulaParvularia > 0 ? resumenCargaHoraria.totalHorasAulaParvularia : resumenCargaHoraria.totalHaLectivas) 
                   : resumenCargaHoraria.totalHaLectivas}
               </span>
               <span className="text-xs font-bold text-slate-500">
-                {esEducadora ? 'hrs (60m)' : 'HA'}
+                {esEducadora ? (resumenCargaHoraria.totalHorasAulaParvularia > 0 ? 'hrs (60m)' : 'HA') : 'HA'}
               </span>
+              {esEducadora && resumenCargaHoraria.totalHorasAulaParvularia > 0 && resumenCargaHoraria.totalHaLectivas > 0 && (
+                <span className="text-[11px] font-bold text-indigo-700">
+                  + {resumenCargaHoraria.totalHaLectivas} HA (45m)
+                </span>
+              )}
             </div>
             <span className="text-[10px] text-slate-500 block truncate">
               {esEducadora ? (

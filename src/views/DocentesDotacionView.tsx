@@ -49,6 +49,7 @@ import {
   calcularAuditoriaDocenteMultitramo,
   buscarContratoMinimoPorTabla,
   esNivelParvulario,
+  determinarRegimenNormativo,
   buscarContratoMinimoParvulariaPorMinutos
 } from '@slep/mineduc-engine';
 import { obtenerDocentesConsolidadosTerritorio } from '../services/dotacionCalculationService';
@@ -58,7 +59,8 @@ import {
   obtenerHorasCronologicasTrabajoColab,
   esExentoImprocedenciaPieEspecial,
   getHorasAulaLectivaAsig,
-  esTrabajoNoAulaPie
+  esTrabajoNoAulaPie,
+  calcularMinutosLectivosEducadoraAsig
 } from '../services/auditoriaDocenteService';
 import { DocenteFichaDetalleModal } from '../components/DocenteFichaDetalleModal';
 import { DocenteFormModal, ESTAMENTOS, TIPOS_FUNCIONES_LABELS } from '../components/DocenteFormModal';
@@ -399,6 +401,12 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
           return regimenParvularioPredominante === '60_40';
         }
         if (colegio.regimenProporcion) return colegio.regimenProporcion === '60_40';
+        if (c) {
+          if (esParv && !isEducadoraParvuloDoc) {
+            return colegio.porcentajePrioritarios >= 80;
+          }
+          return determinarRegimenNormativo(colegio.porcentajePrioritarios, c.nivel) === '60_40';
+        }
         return colegio.porcentajePrioritarios >= 80;
       };
 
@@ -416,7 +424,7 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
         })
         .reduce((s, a) => s + getHorasAulaLectivaAsig(a), 0);
 
-      // Si es Educadora de Párvulos con horas en cursos parvularios, sus horas frente a curso son cronológicas de 60 min (DTO 306)
+      // Si es Educadora de Párvulos: cursos parvularios en 60 min (DTO 306) y otros cursos en 45 min (HA)
       let auditMulti = calcularAuditoriaDocenteMultitramo({
         horasAula65_35: ped65,
         horasAula60_40: ped60,
@@ -429,19 +437,26 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
       });
 
       if (isEducadoraParvuloDoc && (ped65 > 0 || ped60 > 0)) {
-        const match65 = buscarContratoMinimoParvulariaPorMinutos(Math.round(ped65 * 60), '65_35');
-        const match60 = buscarContratoMinimoParvulariaPorMinutos(Math.round(ped60 * 60), '60_40');
+        const minsEduc65 = asigsDocenciaAulaEfectiva
+          .filter(a => !esCurso60ParvORegular(cursos.find(x => x.id === a.cursoId)))
+          .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursos.find(x => x.id === a.cursoId), getHorasAulaLectivaAsig(a)), 0);
+        const minsEduc60 = asigsDocenciaAulaEfectiva
+          .filter(a => esCurso60ParvORegular(cursos.find(x => x.id === a.cursoId)))
+          .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursos.find(x => x.id === a.cursoId), getHorasAulaLectivaAsig(a)), 0);
+
+        const match65 = buscarContratoMinimoParvulariaPorMinutos(minsEduc65, '65_35');
+        const match60 = buscarContratoMinimoParvulariaPorMinutos(minsEduc60, '60_40');
         const reqAulaParv = match65.horasContrato + match60.horasContrato;
         const contratoCalcParv = reqAulaParv + pieCronologicas + sepExentas + hInstNoAula;
         const saldoParv = Math.round((d.horasContrato - contratoCalcParv) * 10) / 10;
         const minHnlParv = match65.minutosHnl + match60.minutosHnl;
         const minRecParv = match65.minutosRecreo + match60.minutosRecreo;
         const minAulaTablaParv = match65.minutosAula + match60.minutosAula;
-        const totalHorasAulaParv = ped65 + ped60;
+        const totalMinsAulaParv = minsEduc65 + minsEduc60;
         const pctRealParv = horasParaDocencia > 0
-          ? Math.round((totalHorasAulaParv / horasParaDocencia) * 1000) / 10
+          ? Math.round((totalMinsAulaParv / (horasParaDocencia * 60)) * 1000) / 10
           : 0;
-        const pctLimiteParv = ped60 > ped65 ? 60 : 65;
+        const pctLimiteParv = minsEduc60 > minsEduc65 ? 60 : 65;
 
         auditMulti = {
           ...auditMulti,
@@ -451,7 +466,7 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
           contratoPonderado60_40: match60.horasContrato,
           contratoCalculadoTotal: contratoCalcParv,
           saldoHoras: saldoParv,
-          esInfractorExcesoLectivo: saldoParv < 0,
+          esInfractorExcesoLectivo: saldoParv < 0 || Boolean(d.aplicaArticulo69 && totalMinsAulaParv > 24 * 60 + 3),
           porcentajeLectivoReal: pctRealParv,
           porcentajeLimitePonderado: pctLimiteParv,
           minutosLectivosTablaTotal: minAulaTablaParv,
@@ -465,8 +480,8 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
       const valSobre = isEducadoraParvuloDoc
         ? {
             estaSobreasignado: auditMulti.esInfractorExcesoLectivo,
-            horasAsignadas: ped65 + ped60,
-            horasMaxLectivasPermitidas: Math.round(horasParaDocencia * (ped60 > ped65 ? 0.60 : 0.65) * 100) / 100,
+            horasAsignadas: Math.round((asigsDocenciaAulaEfectiva.reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursos.find(x => x.id === a.cursoId), getHorasAulaLectivaAsig(a)), 0) / 60) * 100) / 100,
+            horasMaxLectivasPermitidas: Math.round(horasParaDocencia * (auditMulti.porcentajeLimitePonderado / 100) * 100) / 100,
             excesoHoras: Math.max(0, -auditMulti.saldoHoras),
             mensaje: auditMulti.esInfractorExcesoLectivo
               ? `Sobreasignada en ${Math.abs(auditMulti.saldoHoras)} hrs de contrato.`
@@ -512,7 +527,17 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
         .reduce((s, a) => s + a.horasPedagogicasAula, 0);
 
       const pedTitularTotal = pedCurricular65 + pedCurricular60;
-      const reqSubvDoc = (pedTitularTotal > 0 ? (isEducadoraParvuloDoc ? (buscarContratoMinimoParvulariaPorMinutos(Math.round(pedCurricular65 * 60), '65_35').horasContrato + buscarContratoMinimoParvulariaPorMinutos(Math.round(pedCurricular60 * 60), '60_40').horasContrato) : (buscarContratoMinimoPorTabla(pedCurricular65, '65_35') + buscarContratoMinimoPorTabla(pedCurricular60, '60_40'))) : 0) + sumFuncionesNoAulaSubvGen;
+      const minsCurricularEduc65 = isEducadoraParvuloDoc
+        ? asigsCurricularesTitulares
+            .filter(a => !esCurso60ParvORegular(cursos.find(x => x.id === a.cursoId)))
+            .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursos.find(x => x.id === a.cursoId), a.horasPedagogicasAula), 0)
+        : 0;
+      const minsCurricularEduc60 = isEducadoraParvuloDoc
+        ? asigsCurricularesTitulares
+            .filter(a => esCurso60ParvORegular(cursos.find(x => x.id === a.cursoId)))
+            .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursos.find(x => x.id === a.cursoId), a.horasPedagogicasAula), 0)
+        : 0;
+      const reqSubvDoc = (pedTitularTotal > 0 ? (isEducadoraParvuloDoc ? (buscarContratoMinimoParvulariaPorMinutos(minsCurricularEduc65, '65_35').horasContrato + buscarContratoMinimoParvulariaPorMinutos(minsCurricularEduc60, '60_40').horasContrato) : (buscarContratoMinimoPorTabla(pedCurricular65, '65_35') + buscarContratoMinimoPorTabla(pedCurricular60, '60_40'))) : 0) + sumFuncionesNoAulaSubvGen;
       const esImprocedenteFinanciamiento = reqSubvDoc > subTotalDoc && sepPieTotalDoc > 0 && pedTitularTotal > 0;
       const deficitFinanciamiento = esImprocedenteFinanciamiento ? (reqSubvDoc - subTotalDoc) : 0;
 
