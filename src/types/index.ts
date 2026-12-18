@@ -644,7 +644,7 @@ export interface GeminiConfig {
   temperatura: number;
 }
 
-export type ModoAsignacionDocente = 'drawer' | 'split' | 'sabana';
+export type ModoAsignacionDocente = 'drawer' | 'split' | 'sabana' | 'optimizador';
 
 export interface PreferenciasUiConfig {
   periodoPredeterminado: PeriodoGestion;

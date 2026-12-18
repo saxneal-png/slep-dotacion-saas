@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   BarChart3,
   Building2,
@@ -60,7 +60,10 @@ interface EstadisticasViewProps {
   todosLosAsistentes?: AsistenteEducacion[];
   asistentesColegioActivo?: AsistenteEducacion[];
   periodoActivo: number;
-  onNavegarColegio?: (est: Establecimiento) => void;
+  onNavegarColegio?: (
+    est: Establecimiento,
+    opciones?: { tab?: 'balanza' | 'docentes'; modoDocentes?: 'optimizador' }
+  ) => void;
   onExportarExcelGlobal?: () => void;
   onRecargarDatos?: () => Promise<void> | void;
   diagnosticos?: DiagnosticoColegioCompleto[];
@@ -110,6 +113,25 @@ export function formatearHaExactas(ha: number, incluirSufijo: boolean = true): s
   return incluirSufijo ? `${ent.toLocaleString('es-CL')} HA ${rem}m` : `${ent.toLocaleString('es-CL')}h ${rem}m`;
 }
 
+const ESTADISTICAS_VISTA_MODO_KEY = 'slep_estadisticas_vista_modo';
+const ESTADISTICAS_INCLUIR_NOCONT_KEY = 'slep_estadisticas_incluir_no_continuidad';
+const VISTAS_MODO_VALIDAS = new Set([
+  'territorial',
+  'tablero_decisiones',
+  'intra_escuela',
+  'consolidado_nomina',
+  'brechas_pie_parvularia',
+  'improcedencias_sep_pie'
+]);
+
+type VistaModoEstadisticas =
+  | 'territorial'
+  | 'tablero_decisiones'
+  | 'intra_escuela'
+  | 'consolidado_nomina'
+  | 'brechas_pie_parvularia'
+  | 'improcedencias_sep_pie';
+
 export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
   colegios,
   colegioActivo,
@@ -127,7 +149,17 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
   onImportarCarteraSlep,
   onGuardarColegio
 }) => {
-  const [vistaModo, setVistaModo] = useState<'territorial' | 'tablero_decisiones' | 'intra_escuela' | 'consolidado_nomina' | 'brechas_pie_parvularia' | 'improcedencias_sep_pie'>('territorial');
+  const [vistaModo, setVistaModo] = useState<VistaModoEstadisticas>(() => {
+    try {
+      const saved = sessionStorage.getItem(ESTADISTICAS_VISTA_MODO_KEY);
+      if (saved && VISTAS_MODO_VALIDAS.has(saved)) {
+        return saved as VistaModoEstadisticas;
+      }
+    } catch {
+      // Ignorar si sessionStorage no está disponible
+    }
+    return 'territorial';
+  });
   const [enfoqueEstamento, setEnfoqueEstamento] = useState<'consolidado' | 'docentes' | 'asistentes'>('consolidado');
   const [comunaFiltro, setComunaFiltro] = useState<string>('TODAS');
   const [busquedaColegioTabla, setBusquedaColegioTabla] = useState<string>('');
@@ -135,7 +167,32 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
   const [categoriasSeleccionadas, setCategoriasSeleccionadas] = useState<CategoriaTipoEstablecimiento[]>(
     TODAS_LAS_CATEGORIAS_ESTABLECIMIENTO
   );
-  const [incluirNoContinuidad, setIncluirNoContinuidad] = useState<boolean>(true);
+  const [incluirNoContinuidad, setIncluirNoContinuidad] = useState<boolean>(() => {
+    try {
+      const saved = sessionStorage.getItem(ESTADISTICAS_INCLUIR_NOCONT_KEY);
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    } catch {
+      // Ignorar si sessionStorage no está disponible
+    }
+    return true;
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(ESTADISTICAS_VISTA_MODO_KEY, vistaModo);
+    } catch {
+      // Ignorar si sessionStorage no está disponible
+    }
+  }, [vistaModo]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(ESTADISTICAS_INCLUIR_NOCONT_KEY, String(incluirNoContinuidad));
+    } catch {
+      // Ignorar si sessionStorage no está disponible
+    }
+  }, [incluirNoContinuidad]);
 
   const carteraFiltrada = useMemo(() => {
     return filtrarCarteraPorTipoYContinuidad({
@@ -477,6 +534,11 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
               onSelectColegio(est);
               setVistaModo('intra_escuela');
             }}
+            onOptimizarColegio={
+              onNavegarColegio
+                ? est => onNavegarColegio(est, { tab: 'docentes', modoDocentes: 'optimizador' })
+                : undefined
+            }
             onIrAImprocedencias={() => setVistaModo('improcedencias_sep_pie')}
           />
         </div>

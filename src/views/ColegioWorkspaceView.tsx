@@ -66,6 +66,7 @@ export interface ColegioWorkspaceViewProps {
   todosLosCursos?: CursoSae[];
   periodoActivo?: number;
   initialTab?: 'balanza' | 'jardin_vtf' | 'docentes' | 'necesidades' | 'asistentes' | 'cursos' | 'pie' | 'salas';
+  initialModoDocentes?: 'drawer' | 'split' | 'sabana' | 'optimizador' | null;
   onTogglePeriodo?: (p: number) => void;
   onRefreshData?: () => void;
   onLimpiarDotacionColegio?: (periodo: number, rbd: string) => Promise<void> | void;
@@ -112,6 +113,7 @@ export const ColegioWorkspaceView: React.FC<ColegioWorkspaceViewProps> = ({
   todosLosCursos = [],
   periodoActivo = 2027,
   initialTab,
+  initialModoDocentes = null,
   onTogglePeriodo,
   onRefreshData,
   onLimpiarDotacionColegio,
@@ -151,7 +153,7 @@ export const ColegioWorkspaceView: React.FC<ColegioWorkspaceViewProps> = ({
     const cambioColegio = prevRbdRef.current !== colegio.rbd;
     prevRbdRef.current = colegio.rbd;
     if (cambioColegio || initialTab) {
-      const nextTab = resolveDefaultTabForSchool(cambioColegio ? undefined : initialTab);
+      const nextTab = resolveDefaultTabForSchool(initialTab);
       setTabActivaState(nextTab);
       onTabChange?.(nextTab);
     }
@@ -682,6 +684,7 @@ export const ColegioWorkspaceView: React.FC<ColegioWorkspaceViewProps> = ({
             }}
             periodoActivo={periodoActivo}
             usuarioActualId={usuarioActual?.email || usuarioActual?.nombreCompleto || usuarioActual?.id}
+            initialModoAsignacion={initialModoDocentes}
           />
         )}
 

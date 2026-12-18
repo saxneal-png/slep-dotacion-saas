@@ -355,7 +355,7 @@ export const DocenteFormModal: React.FC<DocenteFormModalProps> = ({
       horasIngles: editingDoc?.horasIngles || 0,
       funcionPrincipal: editingDoc?.funcionPrincipal,
       funcionSecundaria: editingDoc?.funcionSecundaria,
-      periodo: 2027,
+      periodo: editingDoc?.periodo ?? periodoActivo,
       horasTallerSep: Number(horasTallerSep) || 0,
       horasTrabajoColaborativo: Number(horasTrabajoColaborativo) || 0,
       asignaturaPrincipal: asignaturaPrincipal.trim() || undefined,
@@ -621,6 +621,27 @@ export const DocenteFormModal: React.FC<DocenteFormModalProps> = ({
                       } else {
                         setHorasSubvGeneralContrata(horasContrato);
                         setHorasSubvGeneralTitular(0);
+                      }
+                    } else {
+                      // Financiamiento mixto (combinación de Subv. General, SEP y/o PIE):
+                      // trasladar proporcionalmente cada fuente entre Titular y Contrata.
+                      const totalSubv = (Number(horasSubvGeneralTitular) || 0) + (Number(horasSubvGeneralContrata) || 0);
+                      const totalSep = (Number(horasSepTitular) || 0) + (Number(horasSepContrata) || 0);
+                      const totalPie = (Number(horasPieTitular) || 0) + (Number(horasPieContrata) || 0);
+                      if (nuevaCalidad === 'TITULAR') {
+                        setHorasSubvGeneralTitular(totalSubv);
+                        setHorasSubvGeneralContrata(0);
+                        setHorasSepTitular(totalSep);
+                        setHorasSepContrata(0);
+                        setHorasPieTitular(totalPie);
+                        setHorasPieContrata(0);
+                      } else {
+                        setHorasSubvGeneralTitular(0);
+                        setHorasSubvGeneralContrata(totalSubv);
+                        setHorasSepTitular(0);
+                        setHorasSepContrata(totalSep);
+                        setHorasPieTitular(0);
+                        setHorasPieContrata(totalPie);
                       }
                     }
                   }}

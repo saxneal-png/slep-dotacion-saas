@@ -26,7 +26,8 @@ import {
   FileSpreadsheet,
   PanelRight,
   Columns2,
-  Table2
+  Table2,
+  Wand2
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { ModalPegarDesdeExcel } from '../components/ModalPegarDesdeExcel';
@@ -68,6 +69,7 @@ import { DocenteAsignacionPanel } from '../components/DocenteAsignacionPanel';
 import { DocenteAsignacionDrawer } from '../components/asignacion/DocenteAsignacionDrawer';
 import { SplitViewCuadraturaDocente } from '../components/asignacion/SplitViewCuadraturaDocente';
 import { SabanaCurricularView } from '../components/asignacion/SabanaCurricularView';
+import { OptimizadorHorasPanel } from '../components/asignacion/OptimizadorHorasPanel';
 import {
   obtenerPreferenciaModoAsignacion,
   guardarPreferenciaModoAsignacion,
@@ -98,6 +100,7 @@ interface DocentesDotacionViewProps {
   onNavegarAPestana?: (pestana: any) => void;
   periodoActivo?: number;
   usuarioActualId?: string;
+  initialModoAsignacion?: ModoAsignacionDocente | null;
 }
 
 export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
@@ -116,13 +119,15 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
   onEliminarAsignacion,
   onNavegarAPestana,
   periodoActivo = 2027,
-  usuarioActualId
+  usuarioActualId,
+  initialModoAsignacion = null
 }) => {
   const { can } = usePermisos();
   const puedeEditarDocentes = can('docentes.editar');
   const puedeEliminarDocentes = can('docentes.eliminar');
   const puedeEditarNecesidades = can('necesidades_docentes.editar');
   const onGuardarAsignacionEfectiva = puedeEditarDocentes ? onGuardarAsignacion : undefined;
+  const onGuardarAsignacionesBatchEfectiva = puedeEditarDocentes ? onGuardarAsignacionesBatch : undefined;
   const onEliminarAsignacionEfectiva = puedeEditarDocentes ? onEliminarAsignacion : undefined;
   const [modalOpen, setModalOpen] = useState(false);
   const [editingDoc, setEditingDoc] = useState<Docente | null>(null);
@@ -130,7 +135,7 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
   const [expandedDocenteId, setExpandedDocenteId] = useState<string | null>(null);
   const [drawerDocenteId, setDrawerDocenteId] = useState<string | null>(null);
   const [modoAsignacion, setModoAsignacion] = useState<ModoAsignacionDocente>(() =>
-    obtenerPreferenciaModoAsignacion(usuarioActualId, colegio?.rbd)
+    initialModoAsignacion || obtenerPreferenciaModoAsignacion(usuarioActualId, colegio?.rbd)
   );
   const [modalPegarAbierto, setModalPegarAbierto] = useState(false);
   const [modalSigeAbierto, setModalSigeAbierto] = useState(false);
@@ -148,12 +153,18 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
   }, []);
 
   useEffect(() => {
-    setModoAsignacion(obtenerPreferenciaModoAsignacion(usuarioActualId, colegio?.rbd));
-  }, [usuarioActualId, colegio?.rbd]);
+    if (initialModoAsignacion) {
+      setModoAsignacion(initialModoAsignacion);
+    } else {
+      setModoAsignacion(obtenerPreferenciaModoAsignacion(usuarioActualId, colegio?.rbd));
+    }
+  }, [usuarioActualId, colegio?.rbd, initialModoAsignacion]);
 
   const handleCambiarModoAsignacion = (nuevoModo: ModoAsignacionDocente) => {
     setModoAsignacion(nuevoModo);
-    guardarPreferenciaModoAsignacion(nuevoModo, usuarioActualId, colegio?.rbd);
+    if (nuevoModo !== 'optimizador') {
+      guardarPreferenciaModoAsignacion(nuevoModo, usuarioActualId, colegio?.rbd);
+    }
   };
 
   const drawerDocente = useMemo(
@@ -1150,8 +1161,38 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
             <Table2 className="w-3.5 h-3.5" />
             <span>Sábana Grilla</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={modoAsignacion === 'optimizador'}
+            onClick={() => handleCambiarModoAsignacion('optimizador')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-bold transition-all ${
+              modoAsignacion === 'optimizador'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-amber-700 hover:text-amber-900 hover:bg-amber-50'
+            }`}
+            title="Modo D: Optimizador de horas Contrata hacia Titulares / Postulantes"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            <span>Optimizador de Horas</span>
+          </button>
         </div>
       </div>
+
+      {modoAsignacion === 'optimizador' && colegio && (
+        <OptimizadorHorasPanel
+          colegio={colegio}
+          cursos={cursos}
+          docentes={docentes}
+          asignaciones={asignaciones}
+          todosLosDocentes={todosLosDocentes}
+          todosLosColegios={todosLosColegios}
+          puedeEditar={puedeEditarDocentes}
+          onGuardarAsignacion={onGuardarAsignacionEfectiva}
+          onGuardarAsignacionesBatch={onGuardarAsignacionesBatchEfectiva}
+          onGuardarDocente={puedeEditarDocentes ? onGuardarDocente : undefined}
+        />
+      )}
 
       {modoAsignacion === 'split' && colegio && (
         <SplitViewCuadraturaDocente

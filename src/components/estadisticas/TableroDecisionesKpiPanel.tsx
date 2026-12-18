@@ -18,7 +18,8 @@ import {
   Sparkles,
   Target,
   TrendingUp,
-  UserX
+  UserX,
+  Wand2
 } from 'lucide-react';
 import { ComunaValleDiguillin, Establecimiento } from '../../types';
 import { EstadisticasTerritorialesHoras } from '../../services/estadisticasHorasService';
@@ -29,6 +30,7 @@ interface TableroDecisionesKpiPanelProps {
   periodoActivo: number;
   comunaFiltroInicial?: string;
   onAbrirColegio?: (est: Establecimiento) => void;
+  onOptimizarColegio?: (est: Establecimiento) => void;
   onIrAImprocedencias?: () => void;
 }
 
@@ -63,6 +65,7 @@ export const TableroDecisionesKpiPanel: React.FC<TableroDecisionesKpiPanelProps>
   periodoActivo,
   comunaFiltroInicial = 'TODAS',
   onAbrirColegio,
+  onOptimizarColegio,
   onIrAImprocedencias
 }) => {
   const [comunaSeleccionada, setComunaSeleccionada] = useState<string>(comunaFiltroInicial || 'TODAS');
@@ -326,6 +329,12 @@ export const TableroDecisionesKpiPanel: React.FC<TableroDecisionesKpiPanelProps>
     if (!onAbrirColegio) return;
     const est = colegiosPorRbd.get(rbd);
     if (est) onAbrirColegio(est);
+  };
+
+  const optimizarColegioPorRbd = (rbd: string) => {
+    if (!onOptimizarColegio) return;
+    const est = colegiosPorRbd.get(rbd);
+    if (est) onOptimizarColegio(est);
   };
 
   return (
@@ -843,6 +852,17 @@ export const TableroDecisionesKpiPanel: React.FC<TableroDecisionesKpiPanelProps>
                         <span className="font-mono font-black text-amber-900">
                           {fmtHrs(col.horasLibresContrata)}
                         </span>
+                        {onOptimizarColegio && (
+                          <button
+                            type="button"
+                            onClick={() => optimizarColegioPorRbd(col.rbd)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-600 text-amber-900 hover:text-white text-[10px] font-bold transition-colors"
+                            title="Abrir Optimizador de Horas para este establecimiento"
+                          >
+                            <Wand2 className="w-3 h-3" />
+                            <span>Optimizar</span>
+                          </button>
+                        )}
                         {onAbrirColegio && (
                           <button
                             type="button"
@@ -990,13 +1010,25 @@ export const TableroDecisionesKpiPanel: React.FC<TableroDecisionesKpiPanelProps>
                         Contrata Libre: <strong className="text-amber-700">{fmtHrs(puntoHover.horasLibresContrata)}</strong>
                       </div>
                     </div>
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-black shrink-0 ${
-                      puntoHover.tieneDesajusteInterno
-                        ? 'bg-amber-100 text-amber-900'
-                        : 'bg-slate-200 text-slate-800'
-                    }`}>
-                      Cobertura {puntoHover.coberturaCurricularPorcentaje}%
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                        puntoHover.tieneDesajusteInterno
+                          ? 'bg-amber-100 text-amber-900'
+                          : 'bg-slate-200 text-slate-800'
+                      }`}>
+                        Cobertura {puntoHover.coberturaCurricularPorcentaje}%
+                      </span>
+                      {onOptimizarColegio && puntoHover.horasLibresContrata > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => optimizarColegioPorRbd(puntoHover.rbd)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold transition-colors"
+                        >
+                          <Wand2 className="w-3 h-3" />
+                          <span>Optimizar</span>
+                        </button>
+                      )}
+                    </div>
                   </>
                 ) : (
                   <span className="text-slate-500 text-[11px]">

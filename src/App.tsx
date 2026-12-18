@@ -281,6 +281,7 @@ export const App: React.FC = () => {
     } catch {}
   };
   const [workspaceInitialTab, setWorkspaceInitialTab] = useState<'balanza' | 'jardin_vtf' | 'docentes' | 'necesidades' | 'asistentes' | 'cursos' | 'pie' | 'salas'>('balanza');
+  const [workspaceDocentesInitialModo, setWorkspaceDocentesInitialModo] = useState<'drawer' | 'split' | 'sabana' | 'optimizador' | null>(null);
 
   const mostrarMensaje = (mensaje: string, tipo: 'success' | 'error' = 'success') => {
     setNotificacion({ tipo, mensaje });
@@ -1582,6 +1583,7 @@ export const App: React.FC = () => {
               periodoActivo={periodoActivo}
               permisos={permisos}
               initialTab={workspaceInitialTab}
+              initialModoDocentes={workspaceDocentesInitialModo}
               onTogglePeriodo={handleTogglePeriodo}
               onRefreshData={() => cargarDatos(periodoActivo)}
               onLimpiarDotacionColegio={handleBorrarDotacionPeriodo}
@@ -1749,8 +1751,14 @@ export const App: React.FC = () => {
             todosLosAsistentes={asistentesScope}
             asistentesColegioActivo={asistentes}
             periodoActivo={periodoActivo}
-            onNavegarColegio={(est) => {
+            onNavegarColegio={(est, opciones) => {
               handleSelectColegio(est);
+              if (opciones?.tab) {
+                setWorkspaceInitialTab(opciones.tab);
+              } else {
+                setWorkspaceInitialTab('balanza');
+              }
+              setWorkspaceDocentesInitialModo(opciones?.modoDocentes ?? null);
               setVistaActiva('workflow');
             }}
             onExportarExcelGlobal={handleExportarExcel}
