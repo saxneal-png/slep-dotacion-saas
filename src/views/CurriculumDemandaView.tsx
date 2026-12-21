@@ -3,7 +3,7 @@ import {
   BookOpen, Plus, Clock, Trash2, Layers, ShieldCheck, Users,
   Edit2, AlertCircle, CheckCircle2, UserCheck, Sparkles,
   BookCheck, AlertTriangle, ChevronRight, X, HeartHandshake,
-  Stethoscope, GraduationCap, School, Wrench
+  Stethoscope, GraduationCap, School, Wrench, Check
 } from 'lucide-react';
 import {
   Establecimiento,
@@ -161,6 +161,31 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
   const [modalReconciliarOpen, setModalReconciliarOpen] = useState(false);
   // Planes personalizados desde SQLite para mantener Single Source of Truth con Nómina Docente
   const [planesDb, setPlanesDb] = useState<PlanEstudioCurricular[]>([]);
+
+  // Edición / creación / eliminación inline de asignaciones en Docencia de Aula
+  const [agregandoAsig, setAgregandoAsig] = useState(false);
+  const [nuevaAsigNombre, setNuevaAsigNombre] = useState('');
+  const [nuevaAsigDocenteId, setNuevaAsigDocenteId] = useState('');
+  const [nuevaAsigHoras, setNuevaAsigHoras] = useState<number>(2);
+  const [nuevaAsigEsJec, setNuevaAsigEsJec] = useState(false);
+
+  const [editandoAsigId, setEditandoAsigId] = useState<string | null>(null);
+  const [editAsigNombre, setEditAsigNombre] = useState('');
+  const [editAsigDocenteId, setEditAsigDocenteId] = useState('');
+  const [editAsigHoras, setEditAsigHoras] = useState<number>(2);
+  const [editAsigEsJec, setEditAsigEsJec] = useState(false);
+
+  const [guardandoAsig, setGuardandoAsig] = useState(false);
+  const [errorAsig, setErrorAsig] = useState<string | null>(null);
+
+  const docentesOrdenados = useMemo(() => {
+    return [...docentes].sort((a, b) =>
+      `${a.apellidos || ''} ${a.nombres || ''}`.localeCompare(
+        `${b.apellidos || ''} ${b.nombres || ''}`,
+        'es'
+      )
+    );
+  }, [docentes]);
 
   const recargarPlanesColegio = async () => {
     try {
@@ -565,6 +590,140 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
       totalHorasSemanalesObligatorias: suma,
       totalHorasPlan: suma + libre
     });
+  };
+
+  useEffect(() => {
+    setEditandoAsigId(null);
+    setAgregandoAsig(false);
+    setErrorAsig(null);
+  }, [cursoActivo?.id]);
+
+  const resetFormNuevaAsig = () => {
+    setAgregandoAsig(false);
+    setNuevaAsigNombre('');
+    setNuevaAsigDocenteId('');
+    setNuevaAsigHoras(2);
+    setNuevaAsigEsJec(false);
+    setErrorAsig(null);
+  };
+
+  const handleAgregarAsignacionRegular = async () => {
+    if (!cursoActivo || !colegio || !onGuardarAsignacion) return;
+    const nombreLimpio = nuevaAsigNombre.trim();
+    if (!nombreLimpio) {
+      setErrorAsig('Ingresa el nombre de la asignatura.');
+      return;
+    }
+    if (!nuevaAsigDocenteId) {
+      setErrorAsig('Selecciona el docente que imparte la asignatura.');
+      return;
+    }
+    const hrs = Number(nuevaAsigHoras);
+    if (!Number.isFinite(hrs) || hrs < 0.5 || hrs > 44) {
+      setErrorAsig('Las horas aula deben estar entre 0.5 y 44 HA.');
+      return;
+    }
+    setGuardandoAsig(true);
+    setErrorAsig(null);
+    try {
+      const cca = resolverCodigoYAmbitoAsignatura(nombreLimpio, {
+        nivelCurso: cursoActivo.nivel,
+        esJec: nuevaAsigEsJec
+      });
+      const nuevaAsig: AsignacionHoraria = {
+        id: `asig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        rbd: colegio.rbd,
+        periodo: periodoActivo,
+        cursoId: cursoActivo.id,
+        docenteId: nuevaAsigDocenteId,
+        asignatura: nombreLimpio,
+        horasPedagogicasAula: hrs,
+        esTallerJec: nuevaAsigEsJec,
+        codigoAsignatura: cca.codigo,
+        ambitoCurricular: cca.ambito as AsignacionHoraria['ambitoCurricular']
+      };
+      await onGuardarAsignacion(nuevaAsig);
+      resetFormNuevaAsig();
+    } catch (e: any) {
+      setErrorAsig(e?.message || 'Error al agregar la asignación.');
+    } finally {
+      setGuardandoAsig(false);
+    }
+  };
+
+  const iniciarEdicionAsignacionRegular = (a: AsignacionHoraria) => {
+    setAgregandoAsig(false);
+    setErrorAsig(null);
+    setEditandoAsigId(a.id);
+    setEditAsigNombre(a.asignatura || '');
+    setEditAsigDocenteId(a.docenteId || '');
+    setEditAsigHoras(Number(a.horasPedagogicasAula) || 1);
+    setEditAsigEsJec(
+      Boolean(a.esTallerJec || esAsignacionLibreDisposicionJec(a, cursoActivo || null, infoPlanActivo))
+    );
+  };
+
+  const cancelarEdicionAsignacionRegular = () => {
+    setEditandoAsigId(null);
+    setErrorAsig(null);
+  };
+
+  const handleGuardarEdicionAsignacionRegular = async (asigOriginal: AsignacionHoraria) => {
+    if (!onGuardarAsignacion) return;
+    const nombreLimpio = editAsigNombre.trim();
+    if (!nombreLimpio) {
+      setErrorAsig('El nombre de la asignatura no puede estar vacío.');
+      return;
+    }
+    if (!editAsigDocenteId) {
+      setErrorAsig('Selecciona el docente asignado.');
+      return;
+    }
+    const hrs = Number(editAsigHoras);
+    if (!Number.isFinite(hrs) || hrs < 0.5 || hrs > 44) {
+      setErrorAsig('Las horas aula deben estar entre 0.5 y 44 HA.');
+      return;
+    }
+    setGuardandoAsig(true);
+    setErrorAsig(null);
+    try {
+      const cca = resolverCodigoYAmbitoAsignatura(nombreLimpio, {
+        nivelCurso: cursoActivo?.nivel,
+        esJec: editAsigEsJec
+      });
+      await onGuardarAsignacion({
+        ...asigOriginal,
+        asignatura: nombreLimpio,
+        docenteId: editAsigDocenteId,
+        horasPedagogicasAula: hrs,
+        esTallerJec: editAsigEsJec,
+        codigoAsignatura: cca.codigo,
+        ambitoCurricular: cca.ambito as AsignacionHoraria['ambitoCurricular']
+      });
+      setEditandoAsigId(null);
+    } catch (e: any) {
+      setErrorAsig(e?.message || 'Error al guardar los cambios de la asignación.');
+    } finally {
+      setGuardandoAsig(false);
+    }
+  };
+
+  const handleEliminarAsignacionRegular = async (a: AsignacionHoraria) => {
+    if (!onEliminarAsignacion) return;
+    const ok = window.confirm(
+      `¿Eliminar la asignación de "${a.asignatura}" (${a.horasPedagogicasAula} HA) de este curso?`
+    );
+    if (!ok) return;
+    setGuardandoAsig(true);
+    setErrorAsig(null);
+    try {
+      await onEliminarAsignacion(a.id);
+      if (editandoAsigId === a.id) setEditandoAsigId(null);
+    } catch (e: any) {
+      setErrorAsig(e?.message || 'Error al eliminar la asignación.');
+    } finally {
+      setGuardandoAsig(false);
+    }
   };
 
   const esCursoTp = Boolean(
@@ -1737,22 +1896,158 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
                     <div>
                       <h4 className="text-xs font-bold text-orange-950">Malla Curricular y Cobertura del Curso</h4>
                       <p className="text-[11px] text-orange-800/80">
-                        Visualiza la cobertura horaria del plan de estudio de este curso. La asignación de docentes se realiza en <strong>Docentes Ley 20.903</strong>.
+                        {puedePersonalizarPlan ? (
+                          <>
+                            Visualiza, agrega, edita o elimina asignaturas y asignaciones de este curso directamente aquí o en <strong>Docentes Ley 20.903</strong>.
+                          </>
+                        ) : (
+                          <>
+                            Visualiza la cobertura horaria del plan de estudio de este curso. La asignación de docentes se realiza en <strong>Docentes Ley 20.903</strong>.
+                          </>
+                        )}
                       </p>
                     </div>
 
                     {puedePersonalizarPlan && (
-                      <button
-                        type="button"
-                        onClick={() => setModalPersonalizarPlanOpen(true)}
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold rounded-lg shadow-xs transition-all whitespace-nowrap cursor-pointer"
-                        title="Crear asignaturas o personalizar las horas del plan exclusivamente para este establecimiento"
-                      >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        <span>Editar Asignaturas del Plan</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onGuardarAsignacion && (
+                          <button
+                            type="button"
+                            disabled={guardandoAsig}
+                            onClick={() => {
+                              setEditandoAsigId(null);
+                              setErrorAsig(null);
+                              setAgregandoAsig(prev => !prev);
+                            }}
+                            className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-xs transition-all whitespace-nowrap cursor-pointer disabled:opacity-50"
+                            title="Agregar una nueva asignación de asignatura a este curso"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Agregar Asignación</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setModalPersonalizarPlanOpen(true)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold rounded-lg shadow-xs transition-all whitespace-nowrap cursor-pointer"
+                          title="Crear asignaturas o personalizar las horas del plan exclusivamente para este establecimiento"
+                        >
+                          <Sparkles className="w-3.5 h-3.5" />
+                          <span>Editar Asignaturas del Plan</span>
+                        </button>
+                      </div>
                     )}
                   </div>
+
+                  {/* Autocompletado con las asignaturas del plan del curso */}
+                  <datalist id="asigs-plan-curso-activa">
+                    {Array.from(new Set(infoPlanActivo.asignaturas.map(x => x.nombre))).map(nombre => (
+                      <option key={nombre} value={nombre} />
+                    ))}
+                  </datalist>
+
+                  {errorAsig && (
+                    <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 font-semibold">
+                      {errorAsig}
+                    </div>
+                  )}
+
+                  {puedePersonalizarPlan && agregandoAsig && (
+                    <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
+                      <div className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                        <Plus className="w-3.5 h-3.5 text-emerald-700" />
+                        <span>Agregar Nueva Asignación de Asignatura a {cursoActivo?.nivel} {cursoActivo?.letra}</span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <input
+                          type="text"
+                          list="asigs-plan-curso-activa"
+                          value={nuevaAsigNombre}
+                          onChange={e => {
+                            const val = e.target.value;
+                            setNuevaAsigNombre(val);
+                            setErrorAsig(null);
+                            const matchDisp = disponibilidadCursoActivo.todas.find(
+                              d => d.nombre.trim().toLowerCase() === val.trim().toLowerCase()
+                            );
+                            if (matchDisp) {
+                              setNuevaAsigHoras(
+                                matchDisp.horasDisponibles > 0 ? matchDisp.horasDisponibles : matchDisp.horasPlan
+                              );
+                            }
+                          }}
+                          disabled={guardandoAsig}
+                          placeholder="Asignatura (ej: Matemática, Taller...)"
+                          className="sm:col-span-4 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        />
+                        <select
+                          value={nuevaAsigDocenteId}
+                          onChange={e => {
+                            setNuevaAsigDocenteId(e.target.value);
+                            setErrorAsig(null);
+                          }}
+                          disabled={guardandoAsig}
+                          className="sm:col-span-4 px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        >
+                          <option value="">— Seleccionar docente —</option>
+                          {docentesOrdenados.map(d => {
+                            const dispD = disponibilidadDocentes.get(d.id);
+                            return (
+                              <option key={d.id} value={d.id}>
+                                {d.nombres} {d.apellidos} — Contrato {d.horasContrato}h (Libres: {dispD?.horasLibres ?? d.horasContrato}h)
+                              </option>
+                            );
+                          })}
+                        </select>
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={44}
+                          step={0.5}
+                          value={nuevaAsigHoras}
+                          onChange={e => setNuevaAsigHoras(Number(e.target.value))}
+                          disabled={guardandoAsig}
+                          className="sm:col-span-1 px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-center font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          title="Horas pedagógicas aula (HA)"
+                        />
+                        {infoPlanActivo.esJec ? (
+                          <select
+                            value={nuevaAsigEsJec ? 'JEC' : 'REGULAR'}
+                            onChange={e => setNuevaAsigEsJec(e.target.value === 'JEC')}
+                            disabled={guardandoAsig}
+                            className="sm:col-span-2 px-2 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                          >
+                            <option value="REGULAR">Plan Regular</option>
+                            <option value="JEC">Libre Disp. JEC</option>
+                          </select>
+                        ) : (
+                          <div className="sm:col-span-2 flex items-center justify-center text-[11px] font-semibold text-slate-500 bg-white border border-slate-200 rounded-lg px-2">
+                            Plan Regular
+                          </div>
+                        )}
+                        <div className="sm:col-span-1 flex items-center gap-1 justify-end">
+                          <button
+                            type="button"
+                            disabled={guardandoAsig}
+                            onClick={handleAgregarAsignacionRegular}
+                            className="p-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors disabled:opacity-50"
+                            title="Guardar asignación"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={guardandoAsig}
+                            onClick={resetFormNuevaAsig}
+                            className="p-1.5 text-slate-500 hover:text-slate-800 bg-white border border-slate-300 rounded-lg transition-colors"
+                            title="Cancelar"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Tabla de Asignaciones de Aula Regular */}
                   <div className="border border-slate-200 rounded-xl overflow-hidden">
@@ -1770,7 +2065,10 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
                         {asignacionesPlanRegularCurso.length === 0 ? (
                           <tr>
                             <td colSpan={5} className="p-6 text-center text-slate-400 italic">
-                              No hay docentes asignados a este curso aún. Las asignaciones docentes se gestionan desde el módulo <strong>Docentes Ley 20.903</strong>.
+                              No hay docentes asignados a este curso aún.{' '}
+                              {puedePersonalizarPlan && onGuardarAsignacion
+                                ? 'Usa el botón "Agregar Asignación" o gestiona las cargas desde Docentes Ley 20.903.'
+                                : <>Las asignaciones docentes se gestionan desde el módulo <strong>Docentes Ley 20.903</strong>.</>}
                             </td>
                           </tr>
                         ) : (
@@ -1778,14 +2076,37 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
                             const doc = docentes.find(d => d.id === a.docenteId);
                             const disp = doc ? disponibilidadDocentes.get(doc.id) : null;
                             const esDocParv = Boolean(doc && esDocenteEducadoraParvulos(doc));
+                            const editandoEsta = puedePersonalizarPlan && editandoAsigId === a.id;
 
                             return (
-                              <tr key={a.id} className="hover:bg-slate-50/70">
+                              <tr key={a.id} className={editandoEsta ? 'bg-orange-50/40' : 'hover:bg-slate-50/70'}>
                                 <td className="px-4 py-2.5 font-medium text-slate-800">
-                                  <div className="flex items-center gap-2">
-                                    <BookOpen className="w-3.5 h-3.5 text-orange-600 flex-shrink-0" />
-                                    <span>{a.asignatura}</span>
-                                  </div>
+                                  {editandoEsta ? (
+                                    <input
+                                      type="text"
+                                      list="asigs-plan-curso-activa"
+                                      value={editAsigNombre}
+                                      onChange={e => {
+                                        setEditAsigNombre(e.target.value);
+                                        setErrorAsig(null);
+                                      }}
+                                      onKeyDown={e => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          handleGuardarEdicionAsignacionRegular(a);
+                                        } else if (e.key === 'Escape') {
+                                          cancelarEdicionAsignacionRegular();
+                                        }
+                                      }}
+                                      disabled={guardandoAsig}
+                                      className="w-full min-w-[160px] px-2.5 py-1 text-xs bg-white border border-orange-300 rounded-md focus:outline-none focus:ring-2 focus:ring-orange-500"
+                                    />
+                                  ) : (
+                                    <div className="flex items-center gap-2">
+                                      <BookOpen className="w-3.5 h-3.5 text-orange-600 flex-shrink-0" />
+                                      <span>{a.asignatura}</span>
+                                    </div>
+                                  )}
                                   {a.cursosCompartidosIds && a.cursosCompartidosIds.length > 0 && (
                                     <div className="mt-0.5">
                                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
@@ -1812,7 +2133,27 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
                                   })()}
                                 </td>
                                 <td className="px-4 py-2.5">
-                                  {doc ? (
+                                  {editandoEsta ? (
+                                    <select
+                                      value={editAsigDocenteId}
+                                      onChange={e => {
+                                        setEditAsigDocenteId(e.target.value);
+                                        setErrorAsig(null);
+                                      }}
+                                      disabled={guardandoAsig}
+                                      className="w-full min-w-[200px] px-2 py-1 text-xs bg-white border border-orange-300 rounded-md focus:outline-none focus:ring-2 focus:ring-orange-500"
+                                    >
+                                      <option value="">— Seleccionar docente —</option>
+                                      {docentesOrdenados.map(d => {
+                                        const dispD = disponibilidadDocentes.get(d.id);
+                                        return (
+                                          <option key={d.id} value={d.id}>
+                                            {d.nombres} {d.apellidos} ({d.horasContrato}h • Lib: {dispD?.horasLibres ?? d.horasContrato}h)
+                                          </option>
+                                        );
+                                      })}
+                                    </select>
+                                  ) : doc ? (
                                     <div>
                                       <div className="font-bold text-slate-800">{doc.nombres} {doc.apellidos}</div>
                                       <div className="text-[10px] text-slate-500">
@@ -1829,10 +2170,39 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
                                   )}
                                 </td>
                                 <td className="px-4 py-2.5 text-center font-bold text-slate-800">
-                                  {a.horasPedagogicasAula} {esCursoParvulario && esDocParv ? 'h (60m)' : 'HA'}
+                                  {editandoEsta ? (
+                                    <input
+                                      type="number"
+                                      min={0.5}
+                                      max={44}
+                                      step={0.5}
+                                      value={editAsigHoras}
+                                      onChange={e => setEditAsigHoras(Number(e.target.value))}
+                                      disabled={guardandoAsig}
+                                      className="w-16 px-2 py-1 text-xs bg-white border border-orange-300 rounded-md text-center font-bold focus:outline-none focus:ring-2 focus:ring-orange-500"
+                                    />
+                                  ) : (
+                                    `${a.horasPedagogicasAula} ${esCursoParvulario && esDocParv ? 'h (60m)' : 'HA'}`
+                                  )}
                                 </td>
                                 <td className="px-4 py-2.5 text-center">
-                                  {esAsignacionLibreDisposicionJec(a, cursoActivo || null, infoPlanActivo) ? (
+                                  {editandoEsta ? (
+                                    infoPlanActivo.esJec ? (
+                                      <select
+                                        value={editAsigEsJec ? 'JEC' : 'REGULAR'}
+                                        onChange={e => setEditAsigEsJec(e.target.value === 'JEC')}
+                                        disabled={guardandoAsig}
+                                        className="px-2 py-1 text-[11px] bg-white border border-orange-300 rounded-md focus:outline-none focus:ring-2 focus:ring-orange-500"
+                                      >
+                                        <option value="REGULAR">Plan Regular</option>
+                                        <option value="JEC">Libre Disp. JEC</option>
+                                      </select>
+                                    ) : (
+                                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                                        Plan Regular
+                                      </span>
+                                    )
+                                  ) : esAsignacionLibreDisposicionJec(a, cursoActivo || null, infoPlanActivo) ? (
                                     <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
                                       ⚡ Libre Disposición JEC
                                     </span>
@@ -1842,8 +2212,58 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
                                     </span>
                                   )}
                                 </td>
-                                <td className="px-4 py-2.5 text-right text-[10px] text-slate-400">
-                                  Solo lectura
+                                <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                                  {puedePersonalizarPlan ? (
+                                    editandoEsta ? (
+                                      <div className="inline-flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          disabled={guardandoAsig}
+                                          onClick={() => handleGuardarEdicionAsignacionRegular(a)}
+                                          className="p-1 text-emerald-700 hover:bg-emerald-50 rounded transition-colors disabled:opacity-50"
+                                          title="Guardar cambios"
+                                        >
+                                          <Check className="w-3.5 h-3.5" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={guardandoAsig}
+                                          onClick={cancelarEdicionAsignacionRegular}
+                                          className="p-1 text-slate-500 hover:bg-slate-100 rounded transition-colors"
+                                          title="Cancelar edición"
+                                        >
+                                          <X className="w-3.5 h-3.5" />
+                                        </button>
+                                      </div>
+                                    ) : (
+                                      <div className="inline-flex items-center gap-1">
+                                        {onGuardarAsignacion && (
+                                          <button
+                                            type="button"
+                                            disabled={guardandoAsig}
+                                            onClick={() => iniciarEdicionAsignacionRegular(a)}
+                                            className="p-1 text-slate-500 hover:text-orange-700 hover:bg-orange-50 rounded transition-colors disabled:opacity-50"
+                                            title="Editar asignatura, docente u horas"
+                                          >
+                                            <Edit2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
+                                        {onEliminarAsignacion && (
+                                          <button
+                                            type="button"
+                                            disabled={guardandoAsig}
+                                            onClick={() => handleEliminarAsignacionRegular(a)}
+                                            className="p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors disabled:opacity-50"
+                                            title="Eliminar asignación de este curso"
+                                          >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    )
+                                  ) : (
+                                    <span className="text-[10px] text-slate-400">Solo lectura</span>
+                                  )}
                                 </td>
                               </tr>
                             );
