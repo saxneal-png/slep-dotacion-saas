@@ -36,6 +36,7 @@ vi.mock('../src/services/supabaseClient', () => ({
 }));
 
 import { AuthService, hashPassword, generateSalt } from '../src/services/authService';
+import { guardarUsuarioDb } from '../src/database/repositories/usuariosRepo';
 import { colegiosVisibles, puedeAccederRbd } from '../src/services/scopeService';
 import { Establecimiento } from '../src/types';
 import { UsuarioSistema } from '../src/types/authTypes';
@@ -44,6 +45,7 @@ describe('Sincronización de Credenciales con Supabase Auth y RLS', () => {
   const store: Record<string, string> = {};
   let remoteRows: any[] = [];
   let upsertUsuariosCalls: any[] = [];
+  let updateUsuariosCalls: any[] = [];
 
   beforeAll(() => {
     (globalThis as any).localStorage = {
@@ -63,6 +65,7 @@ describe('Sincronización de Credenciales con Supabase Auth y RLS', () => {
     vi.clearAllMocks();
     remoteRows = [];
     upsertUsuariosCalls = [];
+    updateUsuariosCalls = [];
 
     mocks.fromMock.mockImplementation((table: string) => {
       if (table === 'usuarios_sistema') {
@@ -72,6 +75,12 @@ describe('Sincronización de Credenciales con Supabase Auth y RLS', () => {
             upsertUsuariosCalls.push(payload);
             return { error: null };
           }),
+          update: vi.fn((payload: any) => ({
+            in: vi.fn(async (col: string, ids: string[]) => {
+              updateUsuariosCalls.push({ payload, col, ids });
+              return { error: null };
+            })
+          })),
           delete: vi.fn(() => ({
             eq: vi.fn(() => ({
               neq: vi.fn(async () => ({ error: null }))
@@ -316,5 +325,71 @@ describe('Sincronización de Credenciales con Supabase Auth y RLS', () => {
     expect(coincidenciasMarcia.length).toBe(1);
     expect(coincidenciasMarcia[0].id).toBe('user-cloud-alt-3849');
     expect(coincidenciasMarcia[0].rbdAsignado).toBe('3849');
+  });
+
+  it('no envía password_hash, salt ni gemini_api_key en upsert directo a usuarios_sistema y usa admin_sync_user_credentials', async () => {
+    mocks.rpcMock.mockResolvedValue({ data: 'uid-test', error: null });
+    const salt = generateSalt();
+    const passwordHash = await hashPassword('ClaveSegura#2027', salt);
+
+    await guardarUsuarioDb(
+      {
+        id: 'user-no-sensitive-cols',
+        username: 'director.seguro',
+        email: 'director.seguro@eduvallediguillin.gob.cl',
+        nombreCompleto: 'Director Seguro',
+        role: 'director_establecimiento',
+        cargo: 'Director',
+        rbdAsignado: '3669',
+        passwordHash,
+        salt,
+        geminiApiKey: 'AIza-secret-test',
+        activo: true
+      },
+      false,
+      'ClaveSegura#2027'
+    );
+
+    expect(upsertUsuariosCalls.length).toBe(1);
+    const payload = upsertUsuariosCalls[0];
+    expect(payload).not.toHaveProperty('password_hash');
+    expect(payload).not.toHaveProperty('salt');
+    expect(payload).not.toHaveProperty('gemini_api_key');
+    expect(mocks.rpcMock).toHaveBeenCalledWith(
+      'admin_sync_user_credentials',
+      expect.objectContaining({
+        p_user_id: 'user-no-sensitive-cols',
+        p_email: 'director.seguro@eduvallediguillin.gob.cl',
+        p_password_plain: 'ClaveSegura#2027',
+        p_password_hash: passwordHash,
+        p_salt: salt
+      })
+    );
+  });
+
+  it('toggleEstadoUsuario usa UPDATE directo sobre activo en lugar de upsert completo', async () => {
+    remoteRows = [
+      {
+        id: 'user-toggle-1',
+        username: 'toggle.user',
+        email: 'toggle.user@eduvallediguillin.gob.cl',
+        nombre_completo: 'Usuario Toggle',
+        role: 'director_establecimiento',
+        cargo: 'Director',
+        rbd_asignado: '3669',
+        cartera_rbds_json: [],
+        asesores_supervisados_json: [],
+        comunas_permitidas_json: [],
+        activo: false,
+        debe_cambiar_password: false
+      }
+    ];
+
+    const actualizado = await AuthService.toggleEstadoUsuario('user-toggle-1', true);
+    expect(actualizado.activo).toBe(true);
+    expect(upsertUsuariosCalls.length).toBe(0);
+    expect(updateUsuariosCalls.length).toBe(1);
+    expect(updateUsuariosCalls[0].payload.activo).toBe(true);
+    expect(updateUsuariosCalls[0].ids).toEqual(['user-toggle-1']);
   });
 });

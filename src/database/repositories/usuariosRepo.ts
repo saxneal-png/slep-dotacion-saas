@@ -185,13 +185,6 @@ export async function guardarUsuarioDb(
       debe_cambiar_password: u.debeCambiarPassword ?? false,
       updated_at: new Date().toISOString()
     };
-    if (u.passwordHash && u.salt) {
-      payload.password_hash = u.passwordHash;
-      payload.salt = u.salt;
-    }
-    if (u.geminiApiKey !== undefined) {
-      payload.gemini_api_key = u.geminiApiKey || null;
-    }
 
     let { error } = await supabase
       .from('usuarios_sistema')
@@ -239,13 +232,14 @@ export async function guardarUsuarioDb(
 
     if (error) {
       console.error('[usuariosRepo] Error guardando usuario en Supabase:', error);
-      const esErrorRls =
-        error.code === '42501' ||
-        (error.message || '').toLowerCase().includes('row-level security');
+      const esErrorRls = (error.message || '').toLowerCase().includes('row-level security');
       if (esErrorRls) {
         throw new Error(
           'Permiso denegado en la nube (RLS): tu sesión actual no está autenticada como Super Usuario en Supabase Auth o tu cuenta aún no tiene el auth_uid vinculado. Cierra sesión y vuelve a ingresar con tu cuenta Super Usuario.'
         );
+      }
+      if (error.code === '42501') {
+        throw new Error(`Permiso denegado en la nube (42501): ${error.message}`);
       }
       throw new Error(`No se pudo guardar el usuario en Supabase: ${error.message}`);
     }
@@ -386,7 +380,6 @@ export async function guardarUsuariosBatchDb(usuarios: UsuarioSistema[], skipClo
             cartera_rbds_json: carteraArr,
             asesores_supervisados_json: asesoresArr,
             comunas_permitidas_json: comunasArr,
-            ...(u.passwordHash && u.salt ? { password_hash: u.passwordHash, salt: u.salt } : {}),
             activo: u.activo !== false,
             ultimo_acceso: u.ultimoAcceso || null,
             debe_cambiar_password: u.debeCambiarPassword ?? false,

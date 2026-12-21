@@ -1046,7 +1046,7 @@ export class AuthService {
       STORAGE_USERS_KEY,
       JSON.stringify(sanitizarUsuariosParaLocalStorage(usuarios, this.getSessionActual()?.usuario.id))
     );
-    await guardarUsuarioDb(u);
+    await actualizarEstadoUsuariosMasivoDb([userId], nuevoEstado);
 
     return u;
   }
