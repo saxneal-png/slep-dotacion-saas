@@ -519,7 +519,13 @@ export const CATALOGO_CODIGOS_ASIGNATURAS: DefinicionAsignaturaCanonica[] = [
     horasSugeridas: 6,
     areaProfundizacion: 'C',
     disciplina: 'Educación Física y Salud',
-    alias: ['ciencias del ejercicio fisico y del deporte', 'ciencias del deporte', 'ejercicio fisico y deporte']
+    alias: [
+      'ciencias del ejercicio fisico y del deporte',
+      'ciencias del ejercicio fisico y deportivo',
+      'ciencias del deporte',
+      'ejercicio fisico y deporte',
+      'ejercicio fisico y deportivo'
+    ]
   },
   {
     codigo: 'DIF-HC-C-EDFIS-3',
@@ -705,13 +711,43 @@ export function resolverCodigoYAmbitoAsignatura(
     !esContextoEpja &&
     (
       contexto?.ambitoExplicito === 'LIBRE_DISPOSICION_JEC' ||
-      (contexto?.esJec === true && !esTallerOficial) ||
-      (esTextoTaller && !esTallerOficial && contexto?.ambitoExplicito !== 'PLAN_COMUN' && contexto?.ambitoExplicito !== 'DIFERENCIADA_HC')
+      (contexto?.esJec === true && !esTallerOficial && !contexto?.ambitoExplicito) ||
+      (esTextoTaller && !esTallerOficial && !contexto?.ambitoExplicito)
     )
   ) {
     return {
       codigo: `JEC-${slug || 'TALLER'}`,
       ambito: 'LIBRE_DISPOSICION_JEC',
+      nombreOficial: nombreAsignatura.trim(),
+      esOficial: false
+    };
+  }
+
+  // Prioridad explícita: cuando el usuario selecciona manualmente el ámbito curricular
+  if (contexto?.ambitoExplicito && contexto.ambitoExplicito !== 'LIBRE_DISPOSICION_JEC') {
+    const matchExp = MAPA_POR_NOMBRE_NORM.get(norm);
+    if (matchExp && matchExp.ambito === contexto.ambitoExplicito) {
+      return {
+        codigo: matchExp.codigo,
+        ambito: matchExp.ambito,
+        nombreOficial: matchExp.nombreOficial,
+        esOficial: true,
+        horasSugeridas: matchExp.horasSugeridas
+      };
+    }
+    const prefijos: Record<Exclude<AmbitoCurricular, 'LIBRE_DISPOSICION_JEC'>, string> = {
+      PLAN_COMUN: 'PC-EXPLICITO',
+      PLAN_COMUN_ELECTIVO: 'PCE-EXPLICITO',
+      DIFERENCIADA_HC: 'DIF-HC-EXPLICITO',
+      DIFERENCIADA_TP: 'DIF-TP-EXPLICITO',
+      DIFERENCIADA_ART: 'DIF-ART-EXPLICITO',
+      ADICIONAL_EXTRA: 'ADICIONAL-EXPLICITO',
+      PERSONALIZADA: 'CUSTOM'
+    };
+    const prefijo = prefijos[contexto.ambitoExplicito] || 'CUSTOM';
+    return {
+      codigo: `${prefijo}-${slug || 'ASIG'}`,
+      ambito: contexto.ambitoExplicito,
       nombreOficial: nombreAsignatura.trim(),
       esOficial: false
     };
@@ -756,6 +792,29 @@ export function resolverCodigoYAmbitoAsignatura(
   if (norm.includes('taller') && norm.includes('literatura')) {
     const asig = MAPA_POR_CODIGO.get('DIF-HC-A-LENG-1')!;
     return { codigo: asig.codigo, ambito: asig.ambito, nombreOficial: asig.nombreOficial, esOficial: true, horasSugeridas: asig.horasSugeridas };
+  }
+
+  // 2.1 Desambiguación de Física y Química según nivel:
+  // En 1° y 2° Medio corresponden al Plan Común; en 3° y 4° Medio (o sin nivel) a Profundización HC
+  const esNivelMedio12 = /\b[12]\s*(medio|em)\b/i.test(nivelNorm);
+  if (esNivelMedio12 && norm === 'fisica') {
+    const asig = MAPA_POR_CODIGO.get('PC-TRON-FIS')!;
+    return { codigo: asig.codigo, ambito: asig.ambito, nombreOficial: asig.nombreOficial, esOficial: true };
+  }
+  if (esNivelMedio12 && norm === 'quimica') {
+    const asig = MAPA_POR_CODIGO.get('PC-TRON-QUI')!;
+    return { codigo: asig.codigo, ambito: asig.ambito, nombreOficial: asig.nombreOficial, esOficial: true };
+  }
+
+  // 2.2 Detección genérica de Plan Común Electivo (ej: "Electivo Común (Religión/Historia/Artes/Ed.Física)")
+  if (norm.includes('electivo comun') || norm.includes('plan comun electivo')) {
+    return {
+      codigo: 'PCE-MED34-GEN',
+      ambito: 'PLAN_COMUN_ELECTIVO',
+      nombreOficial: nombreAsignatura.trim(),
+      esOficial: true,
+      horasSugeridas: 2
+    };
   }
 
   // 3. Búsqueda exacta en catálogo por nombre u alias

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { BookOpen, Sparkles, Plus, Edit2, Trash2, Check, X, RotateCcw } from 'lucide-react';
-import { PlanEstudioNivel } from '@slep/mineduc-engine';
-import { InfoPlanResuelto } from '../../../services/curricularPlanService';
+import { PlanEstudioNivel, resolverCodigoYAmbitoAsignatura } from '@slep/mineduc-engine';
+import { InfoPlanResuelto, AMBITOS_CURRICULARES_META } from '../../../services/curricularPlanService';
 
 type CaracterAsignatura = 'Obligatoria' | 'Electiva' | 'Opcional';
 
@@ -429,9 +429,23 @@ export const MallaPlanPanel: React.FC<MallaPlanPanelProps> = ({
                         className="w-full min-w-[180px] px-2.5 py-1 text-xs bg-white border border-orange-300 rounded-md focus:outline-none focus:ring-2 focus:ring-orange-500"
                       />
                     ) : (
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <BookOpen className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                         <span>{asig.nombre}</span>
+                        {(() => {
+                          const resAmbito = resolverCodigoYAmbitoAsignatura(asig.nombre, {
+                            nivelCurso: infoPlanActual?.nombrePlan || planActivo?.nivel
+                          });
+                          const meta = AMBITOS_CURRICULARES_META[resAmbito.ambito];
+                          return (
+                            <span
+                              className={`inline-block px-1.5 py-0.5 rounded border text-[9px] font-semibold ${meta.badgeClass}`}
+                              title={meta.label}
+                            >
+                              {meta.shortLabel}
+                            </span>
+                          );
+                        })()}
                       </div>
                     )}
                   </td>

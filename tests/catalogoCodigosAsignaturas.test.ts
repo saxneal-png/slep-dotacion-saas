@@ -9,6 +9,7 @@ import {
   calcularDisponibilidadCurso, 
   sonAsignaturasEquivalentes 
 } from '../src/components/DocenteAsignacionPanel';
+import { resolverAmbitoAsignacionCurso } from '../src/services/curricularPlanService';
 
 describe('Sistema Canónico de Códigos e Indexación de Asignaturas (Decreto 0876 y JEC)', () => {
   it('resuelve correctamente los códigos canónicos para asignaturas oficiales de Formación Diferenciada HC', () => {
@@ -268,5 +269,121 @@ describe('Sistema Canónico de Códigos e Indexación de Asignaturas (Decreto 08
     expect(asigLeng?.horasAsignadas).toBe(0);
     expect(asigLeng?.horasDisponibles).toBe(2);
     expect(asigLeng?.estado).toBe('DISPONIBLE');
+  });
+
+  it('clasifica correctamente Plan Común Electivo, Plan Diferenciado HC y desambigua Física/Química por nivel', () => {
+    // Plan Común Electivo genérico
+    const elec = resolverCodigoYAmbitoAsignatura('Electivo Común (Religión/Historia/Artes/Ed.Física)', {
+      nivelCurso: '3° Medio HC'
+    });
+    expect(elec.ambito).toBe('PLAN_COMUN_ELECTIVO');
+    expect(elec.codigo).toBe('PCE-MED34-GEN');
+
+    // Asignaturas de Plan Diferenciado HC (Decreto 0876/2019)
+    const diferenciadasHc = [
+      'Probabilidades y estadística descriptiva e inferencial',
+      'Lectura y escritura especializadas',
+      'Pensamiento computacional y programación',
+      'Biología de los ecosistemas',
+      'Filosofía Política',
+      'Ciencias del ejercicio físico y deportivo',
+      'Artes visuales, audiovisuales y multimediales'
+    ];
+    for (const nombre of diferenciadasHc) {
+      const res = resolverCodigoYAmbitoAsignatura(nombre, { nivelCurso: '3° Medio HC' });
+      expect(res.ambito, `Ámbito esperado DIFERENCIADA_HC para ${nombre}`).toBe('DIFERENCIADA_HC');
+    }
+
+    // Desambiguación de Física y Química por nivel
+    expect(resolverCodigoYAmbitoAsignatura('Física', { nivelCurso: '3° Medio HC' }).ambito).toBe('DIFERENCIADA_HC');
+    expect(resolverCodigoYAmbitoAsignatura('Química', { nivelCurso: '4° Medio HC' }).ambito).toBe('DIFERENCIADA_HC');
+    expect(resolverCodigoYAmbitoAsignatura('Física', { nivelCurso: '1° Medio' }).ambito).toBe('PLAN_COMUN');
+    expect(resolverCodigoYAmbitoAsignatura('Química', { nivelCurso: '2° Medio' }).ambito).toBe('PLAN_COMUN');
+
+    // ambitoExplicito siempre prevalece
+    expect(
+      resolverCodigoYAmbitoAsignatura('Taller Propio', {
+        nivelCurso: '3° Medio HC',
+        ambitoExplicito: 'DIFERENCIADA_ART'
+      }).ambito
+    ).toBe('DIFERENCIADA_ART');
+    expect(
+      resolverCodigoYAmbitoAsignatura('Asignatura Electiva', {
+        nivelCurso: '3° Medio HC',
+        ambitoExplicito: 'PLAN_COMUN_ELECTIVO'
+      }).ambito
+    ).toBe('PLAN_COMUN_ELECTIVO');
+    const overrideComun = resolverCodigoYAmbitoAsignatura('Probabilidades y estadística descriptiva e inferencial', {
+      nivelCurso: '3° Medio HC',
+      ambitoExplicito: 'PLAN_COMUN'
+    });
+    expect(overrideComun.ambito).toBe('PLAN_COMUN');
+    expect(overrideComun.codigo.startsWith('PC-EXPLICITO-')).toBe(true);
+  });
+
+  it('resolverAmbitoAsignacionCurso corrige registros históricos y respeta ambitoCurricular explícito', () => {
+    const curso3m: CursoSae = {
+      id: 'c-3m',
+      rbd: '9999',
+      nivel: '3° Medio HC',
+      letra: 'A',
+      regimen: 'JEC',
+      cupoSae: 35,
+      matriculaProyectada: 30,
+      alumnosNeet: 0,
+      alumnosNeep: 0
+    };
+    const infoPlan = {
+      asignaturas: [
+        { nombre: 'Lengua y Literatura', horas: 3 },
+        { nombre: 'Matemática', horas: 3 }
+      ],
+      horasLibreDisposicion: 8,
+      esJec: true,
+      talleresJecPredefinidos: [],
+      nombrePlan: '3° y 4° Medio (Humanístico-Científico)'
+    };
+
+    // Registro legado sin ambitoCurricular para asignatura de Plan Diferenciado HC
+    const probLegacy: AsignacionHoraria = {
+      id: 'a-prob',
+      rbd: '9999',
+      cursoId: 'c-3m',
+      docenteId: 'd-1',
+      asignatura: 'Probabilidades y estadística descriptiva e inferencial',
+      horasPedagogicasAula: 6
+    };
+    expect(resolverAmbitoAsignacionCurso(probLegacy, curso3m, infoPlan)).toBe('DIFERENCIADA_HC');
+
+    // Registro legado sin ambitoCurricular para Plan Común Electivo
+    const elecLegacy: AsignacionHoraria = {
+      id: 'a-elec',
+      rbd: '9999',
+      cursoId: 'c-3m',
+      docenteId: 'd-2',
+      asignatura: 'Electivo Común (Religión/Historia/Artes/Ed.Física)',
+      horasPedagogicasAula: 2
+    };
+    expect(resolverAmbitoAsignacionCurso(elecLegacy, curso3m, infoPlan)).toBe('PLAN_COMUN_ELECTIVO');
+
+    // Registro explícito Plan Común (PC-EXPLICITO-) se respeta
+    const explicitoComun: AsignacionHoraria = {
+      ...probLegacy,
+      codigoAsignatura: 'PC-EXPLICITO-PROBABILIDADES',
+      ambitoCurricular: 'PLAN_COMUN'
+    };
+    expect(resolverAmbitoAsignacionCurso(explicitoComun, curso3m, infoPlan)).toBe('PLAN_COMUN');
+
+    // Registro explícito Plan Diferenciado Artístico se respeta
+    const explicitoArt: AsignacionHoraria = {
+      id: 'a-art',
+      rbd: '9999',
+      cursoId: 'c-3m',
+      docenteId: 'd-3',
+      asignatura: 'Danza Contemporánea',
+      ambitoCurricular: 'DIFERENCIADA_ART',
+      horasPedagogicasAula: 6
+    };
+    expect(resolverAmbitoAsignacionCurso(explicitoArt, curso3m, infoPlan)).toBe('DIFERENCIADA_ART');
   });
 });

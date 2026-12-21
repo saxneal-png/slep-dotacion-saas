@@ -10,6 +10,7 @@ import {
   CATALOGO_PROFUNDIZACION_HC_27,
   PLANES_MINEDUC,
   PlanEstudioNivel,
+  AmbitoCurricular,
   obtenerPlanPorCurso,
   resolverCodigoYAmbitoAsignatura,
   esNivelParvulario,
@@ -579,9 +580,11 @@ export function esAsignacionLibreDisposicionJec(
   if (
     a.ambitoCurricular === 'DIFERENCIADA_HC' ||
     a.ambitoCurricular === 'DIFERENCIADA_TP' ||
+    a.ambitoCurricular === 'DIFERENCIADA_ART' ||
     a.ambitoCurricular === 'PLAN_COMUN_ELECTIVO' ||
     a.ambitoCurricular === 'PLAN_COMUN' ||
-    a.ambitoCurricular === 'ADICIONAL_EXTRA'
+    a.ambitoCurricular === 'ADICIONAL_EXTRA' ||
+    a.ambitoCurricular === 'PERSONALIZADA'
   ) {
     return false;
   }
@@ -614,6 +617,104 @@ export function esAsignacionLibreDisposicionJec(
 
   const coincideConBase = infoPlan.asignaturas.some(asigPlan => sonAsignaturasEquivalentes(a.asignatura, asigPlan.nombre));
   return !coincideConBase;
+}
+
+export const AMBITOS_CURRICULARES_META: Record<
+  AmbitoCurricular,
+  { label: string; shortLabel: string; badgeClass: string }
+> = {
+  PLAN_COMUN: {
+    label: 'Plan Común',
+    shortLabel: 'Plan Común',
+    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200'
+  },
+  PLAN_COMUN_ELECTIVO: {
+    label: 'Plan Común Electivo',
+    shortLabel: 'Electivo Común',
+    badgeClass: 'bg-sky-50 text-sky-800 border-sky-200'
+  },
+  DIFERENCIADA_HC: {
+    label: 'Plan Diferenciado HC',
+    shortLabel: 'Diferenciado HC',
+    badgeClass: 'bg-violet-50 text-violet-800 border-violet-200'
+  },
+  DIFERENCIADA_TP: {
+    label: 'Plan Diferenciado TP',
+    shortLabel: 'Diferenciado TP',
+    badgeClass: 'bg-teal-50 text-teal-800 border-teal-200'
+  },
+  DIFERENCIADA_ART: {
+    label: 'Plan Diferenciado Artístico',
+    shortLabel: 'Diferenciado Art.',
+    badgeClass: 'bg-pink-50 text-pink-800 border-pink-200'
+  },
+  LIBRE_DISPOSICION_JEC: {
+    label: '⚡ Libre Disposición JEC',
+    shortLabel: 'Libre Disp. JEC',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200'
+  },
+  ADICIONAL_EXTRA: {
+    label: 'Adicional / Extra',
+    shortLabel: 'Adicional',
+    badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-200'
+  },
+  PERSONALIZADA: {
+    label: 'Personalizada',
+    shortLabel: 'Personalizada',
+    badgeClass: 'bg-orange-50 text-orange-800 border-orange-200'
+  }
+};
+
+/**
+ * Determina el ámbito curricular real de una asignación del curso (Plan Común,
+ * Plan Común Electivo, Plan Diferenciado HC/TP/Artístico, Libre Disposición JEC, etc.),
+ * corrigiendo automáticamente registros históricos sin ámbito o mal clasificados como PLAN_COMUN.
+ */
+export function resolverAmbitoAsignacionCurso(
+  a: AsignacionHoraria,
+  curso: CursoSae | null,
+  infoPlan?: InfoPlanResuelto | null
+): AmbitoCurricular {
+  if (a.esTallerSep || a.esTrabajoColaborativo || a.ambitoCurricular === 'ADICIONAL_EXTRA') {
+    return 'ADICIONAL_EXTRA';
+  }
+  if (
+    a.ambitoCurricular === 'LIBRE_DISPOSICION_JEC' ||
+    (infoPlan && esAsignacionLibreDisposicionJec(a, curso, infoPlan))
+  ) {
+    return 'LIBRE_DISPOSICION_JEC';
+  }
+  if (
+    a.ambitoCurricular === 'PLAN_COMUN_ELECTIVO' ||
+    a.ambitoCurricular === 'DIFERENCIADA_HC' ||
+    a.ambitoCurricular === 'DIFERENCIADA_TP' ||
+    a.ambitoCurricular === 'DIFERENCIADA_ART' ||
+    a.ambitoCurricular === 'PERSONALIZADA'
+  ) {
+    return a.ambitoCurricular;
+  }
+
+  if (a.ambitoCurricular === 'PLAN_COMUN' && a.codigoAsignatura?.startsWith('PC-EXPLICITO-')) {
+    return 'PLAN_COMUN';
+  }
+
+  const res = resolverCodigoYAmbitoAsignatura(a.asignatura, {
+    nivelCurso: curso?.nivel,
+    esJec: Boolean(a.esTallerJec),
+    esDiferenciadoCompartido: a.esDiferenciadoCompartido
+  });
+  if (res.esOficial && res.ambito !== 'PLAN_COMUN') {
+    return res.ambito;
+  }
+
+  if (a.ambitoCurricular) return a.ambitoCurricular;
+  if (
+    res.ambito === 'PERSONALIZADA' &&
+    infoPlan?.asignaturas.some(x => x.nombre.trim().toLowerCase() === (a.asignatura || '').trim().toLowerCase())
+  ) {
+    return 'PLAN_COMUN';
+  }
+  return res.ambito;
 }
 
 /**
