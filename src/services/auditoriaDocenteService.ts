@@ -1179,6 +1179,8 @@ export interface EvaluacionTopeTerritorialDocente {
   margenDisponibleEnSlep: number;
   otrasEscuelas: DetalleOtroContratoSlep[];
   tieneSobreasignacionEnOtraEscuela: boolean;
+  haDocenciaEfectivaOtrasEscuelas: number;
+  tieneArticulo69EnOtraEscuela: boolean;
 }
 
 /**
@@ -1221,7 +1223,9 @@ export function evaluarTopeTerritorialDocente(params: {
       excedeLimite44h: hActual > limiteLegal,
       margenDisponibleEnSlep: limiteLegal,
       otrasEscuelas: [],
-      tieneSobreasignacionEnOtraEscuela: false
+      tieneSobreasignacionEnOtraEscuela: false,
+      haDocenciaEfectivaOtrasEscuelas: 0,
+      tieneArticulo69EnOtraEscuela: false
     };
   }
 
@@ -1242,6 +1246,8 @@ export function evaluarTopeTerritorialDocente(params: {
   const otrasEscuelas: DetalleOtroContratoSlep[] = [];
   let horasOtrasEscuelas = 0;
   let tieneSobreasignacionEnOtraEscuela = false;
+  let haDocenciaEfectivaOtrasEscuelas = 0;
+  let tieneArticulo69EnOtraEscuela = false;
 
   for (const [rbdOtro, docsOtro] of otrosPorRbd.entries()) {
     const est = estMap.get(rbdOtro);
@@ -1249,8 +1255,11 @@ export function evaluarTopeTerritorialDocente(params: {
     horasOtrasEscuelas += horasOtro;
 
     let esSobreasignadoLocal = false;
-    if (todasLasAsignaciones && todasLasAsignaciones.length > 0) {
-      for (const dOtro of docsOtro) {
+    for (const dOtro of docsOtro) {
+      if (dOtro.aplicaArticulo69) {
+        tieneArticulo69EnOtraEscuela = true;
+      }
+      if (todasLasAsignaciones && todasLasAsignaciones.length > 0) {
         const asigsPropias = todasLasAsignaciones.filter(
           a => a.rbd === rbdOtro && a.docenteId === dOtro.id
         );
@@ -1266,6 +1275,7 @@ export function evaluarTopeTerritorialDocente(params: {
             est?.porcentajePrioritarios || 0,
             est?.regimenProporcion
           );
+          haDocenciaEfectivaOtrasEscuelas += audit.haDocenciaEfectiva;
           if (audit.estaSobreasignado) {
             esSobreasignadoLocal = true;
             tieneSobreasignacionEnOtraEscuela = true;
@@ -1297,7 +1307,9 @@ export function evaluarTopeTerritorialDocente(params: {
     excedeLimite44h: horasTotalesSlep > limiteLegal,
     margenDisponibleEnSlep,
     otrasEscuelas,
-    tieneSobreasignacionEnOtraEscuela
+    tieneSobreasignacionEnOtraEscuela,
+    haDocenciaEfectivaOtrasEscuelas: Number(haDocenciaEfectivaOtrasEscuelas.toFixed(2)),
+    tieneArticulo69EnOtraEscuela
   };
 }
 

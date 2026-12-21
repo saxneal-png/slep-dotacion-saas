@@ -16,6 +16,7 @@ import {
   esDocenteEducadoraParvulos,
   esExentoImprocedenciaPieEspecial,
   esTrabajoNoAulaPie,
+  EvaluacionTopeTerritorialDocente,
   evaluarTopeTerritorialDocente,
   normalizarFuentesFinanciamientoDocente
 } from './auditoriaDocenteService';
@@ -59,6 +60,10 @@ export interface PropuestaReasignacionHoras {
   compatibilidadMotivo: string;
   requiereConfirmacionPedagogica: boolean;
   advertenciaTerritorial44h: boolean;
+  saneaExcesoTerritorialDonante: boolean;
+  donanteHorasTotalesSlep?: number;
+  donanteExceso44h?: number;
+  donanteOtrasEscuelas?: { nombreColegio: string; horasContrato: number }[];
   score: number;
 }
 
@@ -79,7 +84,19 @@ export interface AjusteContratoContrataSugerido {
   propuestaSubvGenContrata: number;
   propuestaSepContrata: number;
   propuestaPieContrata: number;
+  excedeLimite44hAntes: boolean;
+  excesoHorasAntes: number;
+  horasTotalesSlepAntes: number;
+  horasTotalesSlepProyectado: number;
+  saneaExceso44h: boolean;
+  otrasEscuelas: { nombreColegio: string; horasContrato: number }[];
 }
+
+export type TipoBloqueoHolgura =
+  | 'EXCESO_44H'
+  | 'SOBREASIGNADO_OTRA_ESCUELA'
+  | 'ART_69_TERRITORIAL'
+  | 'SIN_CALCE';
 
 export interface HolguraNoAbsorbibleDetalle {
   docenteId: string;
@@ -88,6 +105,11 @@ export interface HolguraNoAbsorbibleDetalle {
   horasContrato: number;
   horasLibresRestantes: number;
   motivoPrincipal: string;
+  tipoBloqueo: TipoBloqueoHolgura;
+  otrasEscuelas?: { nombreColegio: string; horasContrato: number; esSobreasignadoLocal?: boolean }[];
+  horasTotalesSlep?: number;
+  excesoHorasSlep?: number;
+  margenDisponibleEnSlep?: number;
 }
 
 export interface ResumenOptimizacionHoras {
@@ -95,6 +117,8 @@ export interface ResumenOptimizacionHoras {
   holguraReceptoresAntes: number;
   holguraReceptoresDespues: number;
   horasAbsorbidasReceptores: number;
+  holguraBloqueadaTerritorial: number;
+  docentesBloqueadosTerritorialCount: number;
   horasContrataLiberadasPorReasignacion: number;
   horasContrataReduciblesTotal: number;
   contratosContrataLiberadosCompletos: number;
@@ -217,6 +241,8 @@ export function calcularPlanOptimizacionHoras(params: {
   asignaciones: AsignacionHoraria[];
   todosLosDocentes?: Docente[];
   todosLosColegios?: Establecimiento[];
+  todasLasAsignaciones?: AsignacionHoraria[];
+  todosLosCursos?: CursoSae[];
   opciones?: OpcionesOptimizacionHoras;
 }): PlanOptimizacionHorasResult {
   const {
@@ -226,6 +252,8 @@ export function calcularPlanOptimizacionHoras(params: {
     asignaciones,
     todosLosDocentes = [],
     todosLosColegios = [],
+    todasLasAsignaciones,
+    todosLosCursos = [],
     opciones = {}
   } = params;
 
@@ -266,7 +294,7 @@ export function calcularPlanOptimizacionHoras(params: {
   const auditInicial = new Map<string, AuditoriaIntegralDocenteResult>();
   const auditActual = new Map<string, AuditoriaIntegralDocenteResult>();
   const fuentesPorDoc = new Map<string, ReturnType<typeof obtenerFuentesDocente>>();
-  const alertaTerritorial44hPorDoc = new Map<string, boolean>();
+  const evalTerrPorDoc = new Map<string, EvaluacionTopeTerritorialDocente>();
 
   for (const doc of docentes) {
     const aInit = auditarDoc(doc);
@@ -280,14 +308,11 @@ export function calcularPlanOptimizacionHoras(params: {
         rbdActual: doc.rbd,
         horasContratoActual: Number(doc.horasContrato) || 0,
         todosLosDocentes,
-        todosLosColegios
+        todosLosColegios,
+        todasLasAsignaciones,
+        todosLosCursos
       });
-      alertaTerritorial44hPorDoc.set(
-        doc.id,
-        evalTerr.excedeLimite44h || evalTerr.tieneSobreasignacionEnOtraEscuela
-      );
-    } else {
-      alertaTerritorial44hPorDoc.set(doc.id, false);
+      evalTerrPorDoc.set(doc.id, evalTerr);
     }
   }
 
@@ -295,12 +320,21 @@ export function calcularPlanOptimizacionHoras(params: {
     incluirPostulando ? ['TITULAR', 'POSTULANDO_A_TITULARIDAD'] : ['TITULAR']
   );
 
-  const receptores = docentes.filter(d => {
-    if (!esDocenteOperable(d)) return false;
-    if (!calidadesReceptorPermitidas.has((d.calidadJuridica || '').toUpperCase())) return false;
+  // Separar receptores legalmente habilitados vs bloqueados por exceso >44h o sobreasignación en otra escuela
+  const receptores: Docente[] = [];
+  const receptoresBloqueadosTerritorial: Docente[] = [];
+  for (const d of docentes) {
+    if (!esDocenteOperable(d)) continue;
+    if (!calidadesReceptorPermitidas.has((d.calidadJuridica || '').toUpperCase())) continue;
     const au = auditInicial.get(d.id);
-    return Boolean(au && au.horasLibresDocente > 0 && !au.estaSobreasignado);
-  });
+    if (!au || au.horasLibresDocente <= 0 || au.estaSobreasignado) continue;
+    const evalTerr = evalTerrPorDoc.get(d.id);
+    if (evalTerr && (evalTerr.excedeLimite44h || evalTerr.tieneSobreasignacionEnOtraEscuela)) {
+      receptoresBloqueadosTerritorial.push(d);
+      continue;
+    }
+    receptores.push(d);
+  }
 
   const donantes = docentes.filter(d => {
     if (!esDocenteOperable(d)) return false;
@@ -427,6 +461,14 @@ export function calcularPlanOptimizacionHoras(params: {
           if (postR.estaSobreasignado || postR.esInfractorExcesoLectivo || postR.saldoHoras < 0) {
             continue;
           }
+          // Tope Artículo 69 multi-escuela (máx. 32 HA sumando todos los establecimientos SLEP)
+          const evalTerrR = evalTerrPorDoc.get(receptor.id);
+          if (receptor.aplicaArticulo69 || evalTerrR?.tieneArticulo69EnOtraEscuela) {
+            const haTotalesSlep = (evalTerrR?.haDocenciaEfectivaOtrasEscuelas || 0) + postR.haDocenciaEfectiva;
+            if (haTotalesSlep > 32) {
+              continue;
+            }
+          }
           if (
             postR.esImprocedenteFinanciamientoSepPie &&
             postR.deficitSubvencionGeneral > preR.deficitSubvencionGeneral
@@ -463,14 +505,19 @@ export function calcularPlanOptimizacionHoras(params: {
               (asig.asignatura || '').trim().toLowerCase()
           );
 
+          const evalTerrD = evalTerrPorDoc.get(donante.id);
+          const saneaExcesoTerritorialDonante = Boolean(
+            evalTerrD?.excedeLimite44h && evalTerrD.excesoHoras > 0
+          );
+
           const calRec = (receptor.calidadJuridica || '').toUpperCase();
           const score =
+            (saneaExcesoTerritorialDonante ? 35 : 0) +
             (liberaContratoCompleto ? 40 : 0) +
             compatPuntaje * 0.4 +
             (calRec === 'TITULAR' ? 15 : 8) +
             horasLiberadasDonante * 2 +
-            (yaImparteMismaAsignatura ? 10 : 0) -
-            (alertaTerritorial44hPorDoc.get(receptor.id) ? 5 : 0);
+            (yaImparteMismaAsignatura ? 10 : 0);
 
           if (!mejorCandidato || score > mejorCandidato.score) {
             mejorCandidato = {
@@ -540,6 +587,12 @@ export function calcularPlanOptimizacionHoras(params: {
       ? `${curso.nivel} ${curso.letra || ''}`.trim()
       : asig.cursoId || 'Sin curso';
 
+    const evalTerrD = evalTerrPorDoc.get(donante.id);
+    const evalTerrR = evalTerrPorDoc.get(receptor.id);
+    const saneaExcesoTerritorialDonante = Boolean(
+      evalTerrD?.excedeLimite44h && evalTerrD.excesoHoras > 0
+    );
+
     propuestas.push({
       id: `opt-${orden}-${asig.id}`,
       orden,
@@ -572,7 +625,14 @@ export function calcularPlanOptimizacionHoras(params: {
       compatibilidadPuntaje: compatPuntaje,
       compatibilidadMotivo: compatMotivo,
       requiereConfirmacionPedagogica,
-      advertenciaTerritorial44h: Boolean(alertaTerritorial44hPorDoc.get(receptor.id)),
+      advertenciaTerritorial44h: Boolean(evalTerrR?.excedeLimite44h || evalTerrR?.tieneSobreasignacionEnOtraEscuela),
+      saneaExcesoTerritorialDonante,
+      donanteHorasTotalesSlep: evalTerrD?.horasTotalesSlep,
+      donanteExceso44h: evalTerrD?.excesoHoras,
+      donanteOtrasEscuelas: evalTerrD?.otrasEscuelas.map(o => ({
+        nombreColegio: o.nombreColegio,
+        horasContrato: o.horasContrato
+      })),
       score: Math.round(score * 10) / 10
     });
 
@@ -597,6 +657,13 @@ export function calcularPlanOptimizacionHoras(params: {
 
     const nuevaContrataObjetivo = Math.max(0, Number((nuevoContratoSugerido - titularPiso).toFixed(2)));
     const desgloseContrata = generarDesgloseContrataReducido(f, nuevaContrataObjetivo);
+    const evalTerrD = evalTerrPorDoc.get(donante.id);
+    const horasOtras = evalTerrD?.horasOtrasEscuelas || 0;
+    const horasTotalesSlepAntes = evalTerrD?.horasTotalesSlep ?? hContrato;
+    const horasTotalesSlepProyectado = Number((nuevoContratoSugerido + horasOtras).toFixed(2));
+    const excedeLimite44hAntes = Boolean(evalTerrD?.excedeLimite44h);
+    const excesoHorasAntes = evalTerrD?.excesoHoras || 0;
+    const saneaExceso44h = excedeLimite44hAntes && horasTotalesSlepProyectado <= 44;
 
     ajustesContratoSugeridos.push({
       docenteId: donante.id,
@@ -614,26 +681,83 @@ export function calcularPlanOptimizacionHoras(params: {
       liberaContratoCompleto: titularPiso === 0 && nuevoContratoSugerido === 0,
       propuestaSubvGenContrata: desgloseContrata.subvGen,
       propuestaSepContrata: desgloseContrata.sep,
-      propuestaPieContrata: desgloseContrata.pie
+      propuestaPieContrata: desgloseContrata.pie,
+      excedeLimite44hAntes,
+      excesoHorasAntes,
+      horasTotalesSlepAntes,
+      horasTotalesSlepProyectado,
+      saneaExceso44h,
+      otrasEscuelas: (evalTerrD?.otrasEscuelas || []).map(o => ({
+        nombreColegio: o.nombreColegio,
+        horasContrato: o.horasContrato
+      }))
     });
   }
 
   ajustesContratoSugeridos.sort((a, b) => {
+    if (a.saneaExceso44h !== b.saneaExceso44h) {
+      return a.saneaExceso44h ? -1 : 1;
+    }
+    if (a.excedeLimite44hAntes !== b.excedeLimite44hAntes) {
+      return a.excedeLimite44hAntes ? -1 : 1;
+    }
     if (a.liberaContratoCompleto !== b.liberaContratoCompleto) {
       return a.liberaContratoCompleto ? -1 : 1;
     }
     return b.horasContrataReducibles - a.horasContrataReducibles;
   });
 
-  // Calcular holguras restantes de receptores y su motivo
+  // Calcular holguras bloqueadas territorialmente (>44h o sobreasignación en otra escuela) y holguras sin calce
   const holgurasNoAbsorbibles: HolguraNoAbsorbibleDetalle[] = [];
+  let minHolguraBloqueadaTerritorial = 0;
+
+  for (const r of receptoresBloqueadosTerritorial) {
+    const au = auditInicial.get(r.id)!;
+    const evalTerr = evalTerrPorDoc.get(r.id)!;
+    minHolguraBloqueadaTerritorial += Math.round(au.horasLibresDocente * 60);
+
+    const esExceso = evalTerr.excedeLimite44h;
+    const tipoBloqueo: TipoBloqueoHolgura = esExceso ? 'EXCESO_44H' : 'SOBREASIGNADO_OTRA_ESCUELA';
+    const motivoPrincipal = esExceso
+      ? `Bloqueado por tope legal SLEP: suma ${evalTerr.horasTotalesSlep}h (+${evalTerr.excesoHoras}h sobre 44h)`
+      : `Bloqueado por sobreasignación normativa en otro establecimiento SLEP`;
+
+    holgurasNoAbsorbibles.push({
+      docenteId: r.id,
+      nombreCompleto: `${r.nombres} ${r.apellidos}`.trim(),
+      calidadJuridica: r.calidadJuridica,
+      horasContrato: Number(r.horasContrato) || 0,
+      horasLibresRestantes: au.horasLibresDocente,
+      motivoPrincipal,
+      tipoBloqueo,
+      otrasEscuelas: evalTerr.otrasEscuelas.map(o => ({
+        nombreColegio: o.nombreColegio,
+        horasContrato: o.horasContrato,
+        esSobreasignadoLocal: o.esSobreasignadoLocal
+      })),
+      horasTotalesSlep: evalTerr.horasTotalesSlep,
+      excesoHorasSlep: evalTerr.excesoHoras,
+      margenDisponibleEnSlep: evalTerr.margenDisponibleEnSlep
+    });
+  }
+
   for (const r of receptores) {
     const postR = auditActual.get(r.id)!;
     if (postR.horasLibresDocente <= 0) continue;
 
+    const evalTerr = evalTerrPorDoc.get(r.id);
     let motivoPrincipal = 'Sin asignaciones compatibles en docentes a Contrata';
-    if (r.aplicaArticulo69 && postR.haDocenciaEfectiva >= 30) {
-      motivoPrincipal = 'Tope Artículo 69 cercano o alcanzado (máx. 32 HA lectivas)';
+    let tipoBloqueo: TipoBloqueoHolgura = 'SIN_CALCE';
+
+    if (
+      (r.aplicaArticulo69 || evalTerr?.tieneArticulo69EnOtraEscuela) &&
+      (evalTerr?.haDocenciaEfectivaOtrasEscuelas || 0) + postR.haDocenciaEfectiva >= 30
+    ) {
+      tipoBloqueo = (evalTerr?.haDocenciaEfectivaOtrasEscuelas || 0) > 0 ? 'ART_69_TERRITORIAL' : 'SIN_CALCE';
+      motivoPrincipal =
+        (evalTerr?.haDocenciaEfectivaOtrasEscuelas || 0) > 0
+          ? `Tope Artículo 69 multi-escuela cercano o alcanzado (${(evalTerr?.haDocenciaEfectivaOtrasEscuelas || 0) + postR.haDocenciaEfectiva} / 32 HA)`
+          : 'Tope Artículo 69 cercano o alcanzado (máx. 32 HA lectivas)';
     } else if (postR.horasSubvGenSinAsignar <= 0 && (postR.horasSepSinAsignar > 0 || postR.horasPieSinAsignar > 0)) {
       motivoPrincipal = 'Holgura financiada solo por SEP o PIE (no puede absorber Plan Común)';
     } else if (esDocenteEducadoraParvulos(r)) {
@@ -648,7 +772,18 @@ export function calcularPlanOptimizacionHoras(params: {
       calidadJuridica: r.calidadJuridica,
       horasContrato: Number(r.horasContrato) || 0,
       horasLibresRestantes: postR.horasLibresDocente,
-      motivoPrincipal
+      motivoPrincipal,
+      tipoBloqueo,
+      otrasEscuelas: evalTerr?.esMultiEscuela
+        ? evalTerr.otrasEscuelas.map(o => ({
+            nombreColegio: o.nombreColegio,
+            horasContrato: o.horasContrato,
+            esSobreasignadoLocal: o.esSobreasignadoLocal
+          }))
+        : undefined,
+      horasTotalesSlep: evalTerr?.esMultiEscuela ? evalTerr.horasTotalesSlep : undefined,
+      excesoHorasSlep: evalTerr?.esMultiEscuela ? evalTerr.excesoHoras : undefined,
+      margenDisponibleEnSlep: evalTerr?.esMultiEscuela ? evalTerr.margenDisponibleEnSlep : undefined
     });
   }
 
@@ -700,6 +835,8 @@ export function calcularPlanOptimizacionHoras(params: {
       holguraReceptoresAntes: Number((minHolguraAntes / 60).toFixed(2)),
       holguraReceptoresDespues: Number((minHolguraDespues / 60).toFixed(2)),
       horasAbsorbidasReceptores: Number((minAbsorbidos / 60).toFixed(2)),
+      holguraBloqueadaTerritorial: Number((minHolguraBloqueadaTerritorial / 60).toFixed(2)),
+      docentesBloqueadosTerritorialCount: receptoresBloqueadosTerritorial.length,
       horasContrataLiberadasPorReasignacion: Number((minLiberadosReasig / 60).toFixed(2)),
       horasContrataReduciblesTotal: Number(horasContrataReduciblesTotal.toFixed(2)),
       contratosContrataLiberadosCompletos: ajustesContratoSugeridos.filter(a => a.liberaContratoCompleto).length,

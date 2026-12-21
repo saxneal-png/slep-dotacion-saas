@@ -490,4 +490,411 @@ describe('Optimizador Normativo de Horas (Contrata → Titular / Postulando a Ti
     expect(plan.propuestas).toHaveLength(1);
     expect(plan.propuestas[0].horasPedagogicasAula).toBe(6);
   });
+
+  it('8. bloquea como receptor a docente multi-escuela que supera 44h en el SLEP (ej. Pueblo Seco + Nueva Esperanza)', () => {
+    const liceoPuebloSeco: Establecimiento = {
+      id: 'col-ps',
+      rbd: '5001',
+      nombre: 'Liceo Bicentenario de Excelencia Pueblo Seco',
+      comuna: 'San Ignacio',
+      regimen: 'JEC',
+      porcentajePrioritarios: 60,
+      director: 'Dir PS'
+    };
+    const escuelaNuevaEsperanza: Establecimiento = {
+      id: 'col-ne',
+      rbd: '5002',
+      nombre: 'Escuela Nueva Esperanza',
+      comuna: 'San Ignacio',
+      regimen: 'JEC',
+      porcentajePrioritarios: 60,
+      director: 'Dir NE'
+    };
+
+    const fernandaPS: Docente = {
+      id: 'doc-fs-ps',
+      rbd: '5001',
+      run: '18.123.456-7',
+      nombres: 'Fernanda',
+      apellidos: 'Salazar',
+      titulo: 'Profesora de Lenguaje y Comunicación',
+      asignaturaPrincipal: 'Lenguaje y Comunicación',
+      calidadJuridica: 'TITULAR',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 30,
+      horasSubvencionGeneralTitular: 30
+    };
+    const fernandaNE: Docente = {
+      id: 'doc-fs-ne',
+      rbd: '5002',
+      run: '18.123.456-7',
+      nombres: 'Fernanda',
+      apellidos: 'Salazar',
+      titulo: 'Profesora de Lenguaje y Comunicación',
+      asignaturaPrincipal: 'Lenguaje y Comunicación',
+      calidadJuridica: 'TITULAR',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 20,
+      horasSubvencionGeneralTitular: 20
+    };
+    const donanteContrata: Docente = {
+      id: 'con-fs-ps',
+      rbd: '5001',
+      run: '19.111.222-3',
+      nombres: 'Pedro',
+      apellidos: 'Contrata',
+      titulo: 'Profesor de Lenguaje y Comunicación',
+      calidadJuridica: 'CONTRATA',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 10,
+      horasSubvencionGeneralContrata: 10
+    };
+
+    // En Pueblo Seco tiene 20h directivas (10h locales libres), pero suma 30h + 20h = 50h > 44h en el SLEP
+    const asigsPS: AsignacionHoraria[] = [
+      {
+        id: 'a-con-leng',
+        rbd: '5001',
+        cursoId: 'c-5a',
+        docenteId: 'con-fs-ps',
+        asignatura: 'Lenguaje y Comunicación',
+        horasPedagogicasAula: 6
+      }
+    ];
+    const fernandaPSConCarga: Docente = { ...fernandaPS, horasDirectivas: 20 };
+
+    const plan = calcularPlanOptimizacionHoras({
+      colegio: liceoPuebloSeco,
+      cursos: [cursoBasica],
+      docentes: [fernandaPSConCarga, donanteContrata],
+      asignaciones: asigsPS,
+      todosLosDocentes: [fernandaPSConCarga, fernandaNE, donanteContrata],
+      todosLosColegios: [liceoPuebloSeco, escuelaNuevaEsperanza],
+      todasLasAsignaciones: asigsPS,
+      todosLosCursos: [cursoBasica]
+    });
+
+    expect(plan.propuestas).toHaveLength(0);
+    expect(plan.resumen.holguraReceptoresAntes).toBe(0);
+    expect(plan.resumen.docentesBloqueadosTerritorialCount).toBe(1);
+    expect(plan.resumen.holguraBloqueadaTerritorial).toBe(10);
+
+    const bloq = plan.holgurasNoAbsorbibles.find(h => h.docenteId === 'doc-fs-ps');
+    expect(bloq).toBeDefined();
+    expect(bloq?.tipoBloqueo).toBe('EXCESO_44H');
+    expect(bloq?.horasTotalesSlep).toBe(50);
+    expect(bloq?.excesoHorasSlep).toBe(6);
+    expect(bloq?.otrasEscuelas).toEqual([
+      expect.objectContaining({
+        nombreColegio: 'Escuela Nueva Esperanza',
+        horasContrato: 20
+      })
+    ]);
+  });
+
+  it('9. bloquea como receptor a docente multi-escuela <=44h que está sobreasignado en otro establecimiento', () => {
+    const otraEscuela: Establecimiento = {
+      id: 'col-2',
+      rbd: '5002',
+      nombre: 'Escuela Vecina',
+      comuna: 'Bulnes',
+      regimen: 'JEC',
+      porcentajePrioritarios: 60,
+      director: 'Dir 2'
+    };
+    const cursoOtra: CursoSae = {
+      id: 'c-otra',
+      rbd: '5002',
+      nivel: '6° Básico',
+      letra: 'A',
+      regimen: 'JEC',
+      cupoSae: 35,
+      matriculaProyectada: 28,
+      alumnosNeet: 0,
+      alumnosNeep: 0
+    };
+
+    const titLocal: Docente = {
+      id: 'tit-local',
+      rbd: '5001',
+      run: '17.000.111-2',
+      nombres: 'Clara',
+      apellidos: 'Multi',
+      titulo: 'Profesora de Lenguaje y Comunicación',
+      calidadJuridica: 'TITULAR',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 20,
+      horasSubvencionGeneralTitular: 20
+    };
+    const titOtra: Docente = {
+      id: 'tit-otra',
+      rbd: '5002',
+      run: '17.000.111-2',
+      nombres: 'Clara',
+      apellidos: 'Multi',
+      titulo: 'Profesora de Lenguaje y Comunicación',
+      calidadJuridica: 'TITULAR',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 10,
+      horasSubvencionGeneralTitular: 10
+    };
+    const donante: Docente = {
+      id: 'con-ok',
+      rbd: '5001',
+      run: '16.999.888-7',
+      nombres: 'Luis',
+      apellidos: 'Contrata',
+      titulo: 'Profesor de Lenguaje y Comunicación',
+      calidadJuridica: 'CONTRATA',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 10,
+      horasSubvencionGeneralContrata: 10
+    };
+
+    // En col-2 tiene 10h contrato (máx 9 HA en 65/35) pero tiene 12 HA -> sobreasignado allá aunque total SLEP = 30h <= 44h
+    const asigLocal: AsignacionHoraria = {
+      id: 'a-local',
+      rbd: '5001',
+      cursoId: 'c-5a',
+      docenteId: 'con-ok',
+      asignatura: 'Lenguaje y Comunicación',
+      horasPedagogicasAula: 4
+    };
+    const asigOtraSobreasig: AsignacionHoraria = {
+      id: 'a-otra-exceso',
+      rbd: '5002',
+      cursoId: 'c-otra',
+      docenteId: 'tit-otra',
+      asignatura: 'Lenguaje y Comunicación',
+      horasPedagogicasAula: 12
+    };
+
+    const plan = calcularPlanOptimizacionHoras({
+      colegio: colegioBasico,
+      cursos: [cursoBasica],
+      docentes: [titLocal, donante],
+      asignaciones: [asigLocal],
+      todosLosDocentes: [titLocal, titOtra, donante],
+      todosLosColegios: [colegioBasico, otraEscuela],
+      todasLasAsignaciones: [asigLocal, asigOtraSobreasig],
+      todosLosCursos: [cursoBasica, cursoOtra]
+    });
+
+    expect(plan.propuestas).toHaveLength(0);
+    const bloq = plan.holgurasNoAbsorbibles.find(h => h.docenteId === 'tit-local');
+    expect(bloq?.tipoBloqueo).toBe('SOBREASIGNADO_OTRA_ESCUELA');
+  });
+
+  it('10. respeta tope Artículo 69 multi-escuela (máx. 32 HA sumando todas las escuelas)', () => {
+    const otraEscuela: Establecimiento = {
+      id: 'col-2',
+      rbd: '5002',
+      nombre: 'Escuela Anexa',
+      comuna: 'Bulnes',
+      regimen: 'JEC',
+      porcentajePrioritarios: 60,
+      director: 'Dir 2'
+    };
+    const cursoOtra: CursoSae = {
+      id: 'c-otra-69',
+      rbd: '5002',
+      nivel: '6° Básico',
+      letra: 'A',
+      regimen: 'JEC',
+      cupoSae: 35,
+      matriculaProyectada: 28,
+      alumnosNeet: 0,
+      alumnosNeep: 0
+    };
+
+    const titLocal69: Docente = {
+      id: 'tit-69-a',
+      rbd: '5001',
+      run: '15.222.333-4',
+      nombres: 'Marta',
+      apellidos: 'Art69Multi',
+      titulo: 'Profesora de Matemática',
+      calidadJuridica: 'TITULAR',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 20,
+      horasSubvencionGeneralTitular: 20,
+      aplicaArticulo69: true
+    };
+    const titOtra69: Docente = {
+      id: 'tit-69-b',
+      rbd: '5002',
+      run: '15.222.333-4',
+      nombres: 'Marta',
+      apellidos: 'Art69Multi',
+      titulo: 'Profesora de Matemática',
+      calidadJuridica: 'TITULAR',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 24,
+      horasSubvencionGeneralTitular: 24,
+      aplicaArticulo69: true
+    };
+    const donanteMat: Docente = {
+      id: 'con-mat-69',
+      rbd: '5001',
+      run: '14.555.666-7',
+      nombres: 'Raúl',
+      apellidos: 'Contrata',
+      titulo: 'Profesor de Matemática',
+      calidadJuridica: 'CONTRATA',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 8,
+      horasSubvencionGeneralContrata: 8
+    };
+
+    // Total SLEP = 20h + 24h = 44h (<= 44h OK), pero HA = 20 HA (otra) + 10 HA (local) = 30 HA -> absorber 4 HA = 34 HA > 32 HA Art. 69
+    const asigTitLocal: AsignacionHoraria = {
+      id: 'a-t69-a',
+      rbd: '5001',
+      cursoId: 'c-5a',
+      docenteId: 'tit-69-a',
+      asignatura: 'Matemática',
+      horasPedagogicasAula: 10
+    };
+    const asigTitOtra: AsignacionHoraria = {
+      id: 'a-t69-b',
+      rbd: '5002',
+      cursoId: 'c-otra-69',
+      docenteId: 'tit-69-b',
+      asignatura: 'Matemática',
+      horasPedagogicasAula: 20
+    };
+    const asigDonante4: AsignacionHoraria = {
+      id: 'a-con-4',
+      rbd: '5001',
+      cursoId: 'c-5a',
+      docenteId: 'con-mat-69',
+      asignatura: 'Matemática',
+      horasPedagogicasAula: 4
+    };
+
+    const plan = calcularPlanOptimizacionHoras({
+      colegio: colegioBasico,
+      cursos: [cursoBasica],
+      docentes: [titLocal69, donanteMat],
+      asignaciones: [asigTitLocal, asigDonante4],
+      todosLosDocentes: [titLocal69, titOtra69, donanteMat],
+      todosLosColegios: [colegioBasico, otraEscuela],
+      todasLasAsignaciones: [asigTitLocal, asigTitOtra, asigDonante4],
+      todosLosCursos: [cursoBasica, cursoOtra]
+    });
+
+    expect(plan.propuestas).toHaveLength(0);
+    const det = plan.holgurasNoAbsorbibles.find(h => h.docenteId === 'tit-69-a');
+    expect(det?.tipoBloqueo).toBe('ART_69_TERRITORIAL');
+  });
+
+  it('11. prioriza liberar horas de donantes Contrata con exceso >44h y marca saneamiento', () => {
+    const otraEscuela: Establecimiento = {
+      id: 'col-2',
+      rbd: '5002',
+      nombre: 'Escuela Sur',
+      comuna: 'Bulnes',
+      regimen: 'JEC',
+      porcentajePrioritarios: 60,
+      director: 'Dir 2'
+    };
+
+    const titReceptor: Docente = {
+      id: 'tit-rec-sanea',
+      rbd: '5001',
+      run: '11.000.000-1',
+      nombres: 'Sofía',
+      apellidos: 'Titular',
+      titulo: 'Profesora de Lenguaje y Comunicación',
+      calidadJuridica: 'TITULAR',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 20,
+      horasSubvencionGeneralTitular: 20
+    };
+    const donanteNormal: Docente = {
+      id: 'con-normal',
+      rbd: '5001',
+      run: '12.000.000-2',
+      nombres: 'Hugo',
+      apellidos: 'Normal',
+      titulo: 'Profesor de Lenguaje y Comunicación',
+      calidadJuridica: 'CONTRATA',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 10,
+      horasSubvencionGeneralContrata: 10
+    };
+    const donanteExcesoLocal: Docente = {
+      id: 'con-exceso-a',
+      rbd: '5001',
+      run: '13.000.000-3',
+      nombres: 'Nadia',
+      apellidos: 'Exceso44',
+      titulo: 'Profesora de Lenguaje y Comunicación',
+      calidadJuridica: 'CONTRATA',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 10,
+      horasSubvencionGeneralContrata: 10
+    };
+    const donanteExcesoOtra: Docente = {
+      id: 'con-exceso-b',
+      rbd: '5002',
+      run: '13.000.000-3',
+      nombres: 'Nadia',
+      apellidos: 'Exceso44',
+      titulo: 'Profesora de Lenguaje y Comunicación',
+      calidadJuridica: 'CONTRATA',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 40,
+      horasSubvencionGeneralContrata: 40
+    };
+
+    // titReceptor tiene 12 HA (máx 17 HA en 20h 65/35) -> solo cabe 1 de las 2 asignaciones de 5 HA
+    const asigs: AsignacionHoraria[] = [
+      {
+        id: 'a-tit-12',
+        rbd: '5001',
+        cursoId: 'c-5a',
+        docenteId: 'tit-rec-sanea',
+        asignatura: 'Lenguaje y Comunicación',
+        horasPedagogicasAula: 12
+      },
+      {
+        id: 'a-normal-5',
+        rbd: '5001',
+        cursoId: 'c-5a',
+        docenteId: 'con-normal',
+        asignatura: 'Lenguaje y Comunicación',
+        horasPedagogicasAula: 5
+      },
+      {
+        id: 'a-exceso-5',
+        rbd: '5001',
+        cursoId: 'c-5a',
+        docenteId: 'con-exceso-a',
+        asignatura: 'Lenguaje y Comunicación',
+        horasPedagogicasAula: 5
+      }
+    ];
+
+    const plan = calcularPlanOptimizacionHoras({
+      colegio: colegioBasico,
+      cursos: [cursoBasica],
+      docentes: [titReceptor, donanteNormal, donanteExcesoLocal],
+      asignaciones: asigs,
+      todosLosDocentes: [titReceptor, donanteNormal, donanteExcesoLocal, donanteExcesoOtra],
+      todosLosColegios: [colegioBasico, otraEscuela],
+      todasLasAsignaciones: asigs,
+      todosLosCursos: [cursoBasica]
+    });
+
+    expect(plan.propuestas).toHaveLength(1);
+    expect(plan.propuestas[0].donanteId).toBe('con-exceso-a');
+    expect(plan.propuestas[0].saneaExcesoTerritorialDonante).toBe(true);
+    expect(plan.propuestas[0].donanteHorasTotalesSlep).toBe(50);
+
+    const ajusteExceso = plan.ajustesContratoSugeridos.find(a => a.docenteId === 'con-exceso-a');
+    expect(ajusteExceso).toBeDefined();
+    expect(ajusteExceso?.saneaExceso44h).toBe(true);
+    expect(ajusteExceso?.horasTotalesSlepProyectado).toBeLessThanOrEqual(44);
+  });
 });

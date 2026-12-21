@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Building2,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
@@ -34,6 +35,8 @@ interface OptimizadorHorasPanelProps {
   asignaciones: AsignacionHoraria[];
   todosLosDocentes?: Docente[];
   todosLosColegios?: Establecimiento[];
+  todasLasAsignaciones?: AsignacionHoraria[];
+  todosLosCursos?: CursoSae[];
   puedeEditar?: boolean;
   onGuardarAsignacion?: (asig: AsignacionHoraria) => Promise<void> | void;
   onGuardarAsignacionesBatch?: (asigs: AsignacionHoraria[]) => Promise<void> | void;
@@ -55,6 +58,8 @@ export const OptimizadorHorasPanel: React.FC<OptimizadorHorasPanelProps> = ({
   asignaciones,
   todosLosDocentes = [],
   todosLosColegios = [],
+  todasLasAsignaciones,
+  todosLosCursos = [],
   puedeEditar = true,
   onGuardarAsignacion,
   onGuardarAsignacionesBatch,
@@ -77,6 +82,8 @@ export const OptimizadorHorasPanel: React.FC<OptimizadorHorasPanelProps> = ({
       asignaciones,
       todosLosDocentes,
       todosLosColegios,
+      todasLasAsignaciones,
+      todosLosCursos,
       opciones: {
         incluirPostulandoTitularidad: incluirPostulando,
         incluirTalleresJec,
@@ -90,6 +97,8 @@ export const OptimizadorHorasPanel: React.FC<OptimizadorHorasPanelProps> = ({
     asignaciones,
     todosLosDocentes,
     todosLosColegios,
+    todasLasAsignaciones,
+    todosLosCursos,
     incluirPostulando,
     incluirTalleresJec,
     soloCoincidenciaAlta
@@ -241,6 +250,54 @@ export const OptimizadorHorasPanel: React.FC<OptimizadorHorasPanelProps> = ({
         </div>
       </div>
 
+      {/* Banner de Alerta Territorial: Docentes Multi-Escuela Bloqueados (>44h o Sobreasignados en otro colegio) */}
+      {plan.resumen.docentesBloqueadosTerritorialCount > 0 && (
+        <div className="bg-rose-50 border border-rose-300 rounded-2xl p-4 text-rose-950 space-y-2.5 shadow-xs">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <div className="text-xs font-black uppercase tracking-wide text-rose-900">
+                {plan.resumen.docentesBloqueadosTerritorialCount} docente(s) multi-escuela bloqueado(s) como receptor ({fmtHrs(plan.resumen.holguraBloqueadaTerritorial)} locales no asignables)
+              </div>
+              <p className="text-xs text-rose-800 mt-0.5">
+                Aunque muestran holgura local en este establecimiento, se excluyen del optimizador para evitar agravar infracciones al tope legal SLEP de 44h o sobreasignaciones en otra escuela.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2 pl-7">
+            {plan.holgurasNoAbsorbibles
+              .filter(h => h.tipoBloqueo === 'EXCESO_44H' || h.tipoBloqueo === 'SOBREASIGNADO_OTRA_ESCUELA')
+              .map(h => (
+                <div
+                  key={h.docenteId}
+                  className="bg-white/90 border border-rose-200 rounded-xl px-3 py-1.5 text-[11px] flex flex-wrap items-center gap-2"
+                >
+                  <span className="font-bold text-rose-950">{h.nombreCompleto}</span>
+                  <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black bg-rose-100 text-rose-800">
+                    {h.tipoBloqueo === 'EXCESO_44H'
+                      ? `Total SLEP: ${h.horasTotalesSlep}h (+${h.excesoHorasSlep}h)`
+                      : 'Sobreasignado en otro colegio'}
+                  </span>
+                  {h.otrasEscuelas?.map(o => (
+                    <span
+                      key={`${h.docenteId}-${o.nombreColegio}`}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-700 font-mono text-[10px]"
+                    >
+                      <Building2 className="w-3 h-3 text-slate-500" />
+                      {o.nombreColegio}: {o.horasContrato}h
+                      {o.esSobreasignadoLocal ? ' (Sobreasig.)' : ''}
+                    </span>
+                  ))}
+                  <span className="text-[10px] font-mono text-rose-700 font-semibold">
+                    +{fmtHrs(h.horasLibresRestantes)} locales bloqueadas
+                  </span>
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
+
       {/* 4 Tarjetas KPI Antes vs Después */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white p-4 rounded-2xl border border-blue-200 bg-blue-50/20 shadow-sm">
@@ -259,6 +316,11 @@ export const OptimizadorHorasPanel: React.FC<OptimizadorHorasPanelProps> = ({
           <span className="text-[11px] text-blue-800 font-semibold mt-1 block">
             Absorción proyectada: <strong className="font-mono">{fmtHrs(plan.resumen.horasAbsorbidasReceptores)}</strong>
           </span>
+          {plan.resumen.holguraBloqueadaTerritorial > 0 && (
+            <span className="text-[10px] text-rose-700 font-bold mt-0.5 block font-mono">
+              (+{fmtHrs(plan.resumen.holguraBloqueadaTerritorial)} locales bloqueadas por &gt;44h SLEP)
+            </span>
+          )}
         </div>
 
         <div className="bg-white p-4 rounded-2xl border-2 border-amber-300 bg-amber-50/30 shadow-sm">
@@ -414,10 +476,25 @@ export const OptimizadorHorasPanel: React.FC<OptimizadorHorasPanelProps> = ({
                         {p.horasPedagogicasAula} HA
                       </td>
                       <td className="px-2 py-2.5">
-                        <div className="font-semibold text-slate-900">{p.donanteNombre}</div>
+                        <div className="font-semibold text-slate-900 flex items-center gap-1 flex-wrap">
+                          <span>{p.donanteNombre}</span>
+                          {p.saneaExcesoTerritorialDonante && (
+                            <span
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200"
+                              title={`Libera horas de un contrato que excede 44h en el SLEP (${p.donanteHorasTotalesSlep}h, +${p.donanteExceso44h}h).`}
+                            >
+                              Sanea &gt;44h SLEP
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[10px] text-slate-500 font-mono">
                           {p.donanteCalidad} • {fmtHrs(p.donanteComprometidasAntes)} → {fmtHrs(p.donanteComprometidasDespues)}
                         </div>
+                        {p.donanteOtrasEscuelas && p.donanteOtrasEscuelas.length > 0 && (
+                          <div className="text-[9px] text-rose-700 font-mono mt-0.5">
+                            También en: {p.donanteOtrasEscuelas.map(o => `${o.nombreColegio} (${o.horasContrato}h)`).join(', ')}
+                          </div>
+                        )}
                       </td>
                       <td className="px-2 py-2.5">
                         <div className="font-semibold text-slate-900 flex items-center gap-1 flex-wrap">
@@ -518,8 +595,28 @@ export const OptimizadorHorasPanel: React.FC<OptimizadorHorasPanelProps> = ({
                 {plan.ajustesContratoSugeridos.map(aj => (
                   <tr key={aj.docenteId} className="hover:bg-slate-50">
                     <td className="px-3 py-2.5">
-                      <div className="font-bold text-slate-900">{aj.nombreCompleto}</div>
+                      <div className="font-bold text-slate-900 flex items-center gap-1.5 flex-wrap">
+                        <span>{aj.nombreCompleto}</span>
+                        {aj.saneaExceso44h && (
+                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-emerald-100 text-emerald-800 border border-emerald-200">
+                            Sanea &gt;44h SLEP
+                          </span>
+                        )}
+                        {!aj.saneaExceso44h && aj.excedeLimite44hAntes && (
+                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-100 text-rose-800 border border-rose-200">
+                            Sigue &gt;44h ({aj.horasTotalesSlepProyectado}h)
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[10px] text-slate-500 font-mono">{aj.run}</div>
+                      {aj.otrasEscuelas.length > 0 && (
+                        <div className="text-[10px] text-slate-600 font-mono mt-0.5 flex items-center gap-1 flex-wrap">
+                          <Building2 className="w-3 h-3 text-slate-400" />
+                          <span>
+                            {aj.otrasEscuelas.map(o => `${o.nombreColegio}: ${o.horasContrato}h`).join(' • ')}
+                          </span>
+                        </div>
+                      )}
                     </td>
                     <td className="px-2 py-2.5 text-center">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
@@ -590,20 +687,68 @@ export const OptimizadorHorasPanel: React.FC<OptimizadorHorasPanelProps> = ({
 
           {mostrarSinCalce && (
             <div className="border-t border-slate-200 divide-y divide-slate-100">
-              {plan.holgurasNoAbsorbibles.map(item => (
-                <div key={item.docenteId} className="px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                  <div>
-                    <span className="font-bold text-slate-900">{item.nombreCompleto}</span>{' '}
-                    <span className="text-[10px] text-slate-500 font-mono">
-                      ({item.calidadJuridica} • {fmtHrs(item.horasContrato)})
+              {plan.holgurasNoAbsorbibles.map(item => {
+                const esBloqueoCritico = item.tipoBloqueo === 'EXCESO_44H' || item.tipoBloqueo === 'SOBREASIGNADO_OTRA_ESCUELA';
+                const esArt69Terr = item.tipoBloqueo === 'ART_69_TERRITORIAL';
+                return (
+                  <div
+                    key={item.docenteId}
+                    className={`px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+                      esBloqueoCritico ? 'bg-rose-50/40' : ''
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold text-slate-900">{item.nombreCompleto}</span>
+                        <span className="text-[10px] text-slate-500 font-mono">
+                          ({item.calidadJuridica} • {fmtHrs(item.horasContrato)})
+                        </span>
+                        {item.tipoBloqueo === 'EXCESO_44H' && (
+                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-100 text-rose-800 border border-rose-200">
+                            Excede 44h SLEP ({item.horasTotalesSlep}h)
+                          </span>
+                        )}
+                        {item.tipoBloqueo === 'SOBREASIGNADO_OTRA_ESCUELA' && (
+                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-amber-100 text-amber-900 border border-amber-300">
+                            Sobreasignado en otra escuela
+                          </span>
+                        )}
+                        {esArt69Terr && (
+                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-indigo-100 text-indigo-800 border border-indigo-200">
+                            Art. 69 Multi-Escuela
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-600 mt-0.5">{item.motivoPrincipal}</div>
+                      {item.otrasEscuelas && item.otrasEscuelas.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mt-1">
+                          {item.otrasEscuelas.map(o => (
+                            <span
+                              key={`${item.docenteId}-${o.nombreColegio}`}
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono border ${
+                                o.esSobreasignadoLocal
+                                  ? 'bg-rose-100 text-rose-900 border-rose-300'
+                                  : 'bg-white text-slate-700 border-slate-200'
+                              }`}
+                            >
+                              <Building2 className="w-3 h-3" />
+                              {o.nombreColegio}: {o.horasContrato}h
+                              {o.esSobreasignadoLocal ? ' (Sobreasig.)' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold shrink-0 ${
+                      esBloqueoCritico
+                        ? 'bg-rose-100 text-rose-800 border border-rose-200'
+                        : 'bg-slate-100 text-slate-800'
+                    }`}>
+                      {esBloqueoCritico ? `${fmtHrs(item.horasLibresRestantes)} bloqueadas` : `${fmtHrs(item.horasLibresRestantes)} libres`}
                     </span>
-                    <div className="text-[11px] text-slate-500 mt-0.5">{item.motivoPrincipal}</div>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-bold bg-slate-100 text-slate-800 shrink-0">
-                    {fmtHrs(item.horasLibresRestantes)} libres
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
