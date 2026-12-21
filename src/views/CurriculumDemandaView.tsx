@@ -754,6 +754,15 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
     cursoActivo ? calcularHorasPlanCurso(cursoActivo.nivel, cursoActivo.regimen, cursoActivo.especialidadTp) : 30
   );
 
+  const resolverHorasPlanCursoConDb = (c: CursoSae) => {
+    const infoPlan = resolverPlanCurso(c, planesDb);
+    const plan = infoPlan.esPersonalizadoBd
+      ? convertirInfoPlanANivelMineduc(infoPlan, c)
+      : (obtenerPlanPorCurso(c.nivel, c.regimen, c.especialidadTp) || convertirInfoPlanANivelMineduc(infoPlan, c));
+    const hrsPlan = plan ? plan.totalHorasPlan : calcularHorasPlanCurso(c.nivel, c.regimen, c.especialidadTp);
+    return { infoPlan, plan, hrsPlan };
+  };
+
   const es34MedioCurso = useMemo(() => {
     return esCursoNivelMedio34(cursoActivo || null, infoPlanActivo);
   }, [cursoActivo, infoPlanActivo]);
@@ -913,13 +922,12 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
   // Demanda total calculada de horas aula de todo el colegio (incluye cursos + talleres transversales)
   const totalHorasDemandaColegio = useMemo(() => {
     const sumCursos = cursos.reduce((sum, c) => {
-      const plan = obtenerPlanPorCurso(c.nivel, c.regimen, c.especialidadTp);
+      const { hrsPlan } = resolverHorasPlanCursoConDb(c);
       const horasTalleres = (c.talleresJec || []).reduce((s, t) => s + t.horas, 0);
-      const horasP = plan ? plan.totalHorasPlan : calcularHorasPlanCurso(c.nivel, c.regimen, c.especialidadTp);
-      return sum + horasP + horasTalleres;
+      return sum + hrsPlan + horasTalleres;
     }, 0);
     return sumCursos + totalHorasTransversales;
-  }, [cursos, totalHorasTransversales]);
+  }, [cursos, planesDb, totalHorasTransversales]);
 
   // Total de horas docencia del plan regular asignadas en todo el colegio (sin inflar con SEP ni Co-Docencia)
   const totalHorasAsignadasDocenciaColegio = asignaciones.filter(a =>
@@ -979,8 +987,7 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
 
     let matchCobertura = true;
     if (filtroCoberturaCurso !== 'TODOS') {
-      const plan = obtenerPlanPorCurso(c.nivel, c.regimen, c.especialidadTp);
-      const hrsPlan = plan ? plan.totalHorasPlan : calcularHorasPlanCurso(c.nivel, c.regimen, c.especialidadTp);
+      const { hrsPlan } = resolverHorasPlanCursoConDb(c);
       const asigsDoc = asignaciones.filter(a => 
         (a.cursoId === c.id || (a.cursosCompartidosIds && a.cursosCompartidosIds.includes(c.id))) && 
         !esApoyoPie(a) &&
@@ -1243,8 +1250,7 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
             ) : (
               cursosFiltrados.map(c => {
                 const isSelected = cursoActivo?.id === c.id;
-                const plan = obtenerPlanPorCurso(c.nivel, c.regimen, c.especialidadTp);
-                const hrsPlan = plan ? plan.totalHorasPlan : calcularHorasPlanCurso(c.nivel, c.regimen, c.especialidadTp);
+                const { plan, hrsPlan } = resolverHorasPlanCursoConDb(c);
 
                 // Pre-indexación O(1) por curso: un solo recorrido para Plan Regular, Co-Docencia, SEP y PIE
                 const asigsDelCurso = asigsByCursoId.get(c.id) || [];
@@ -1740,7 +1746,7 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px]">
                       <span className="font-bold text-slate-600">Jornada:</span>
                       <span className={`font-extrabold ${cursoActivo.regimen === 'JEC' ? 'text-orange-700' : 'text-slate-800'}`}>
-                        {cursoActivo.regimen === 'JEC' ? 'JEC (38h)' : 'No JEC (30h)'}
+                        {`${cursoActivo.regimen === 'JEC' ? 'JEC' : 'No JEC'} (${horasPlanCurso}h)`}
                       </span>
                     </div>
 
