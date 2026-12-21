@@ -962,8 +962,8 @@ export async function guardarPlanEstudioColegio(
   })).filter(a => a.nombre.length > 0 && a.horasSemanales > 0);
 
   const horasObligatorias = asignaturasLimpias.reduce((s, a) => s + a.horasSemanales, 0);
-  const horasLibre = Number(plan.horasLibreDisposicion) || 0;
-  const totalHorasPlan = Math.max(horasObligatorias + horasLibre, Number(plan.totalHorasPlan) || 0);
+  const horasLibre = Math.max(0, Number(plan.horasLibreDisposicion) || 0);
+  const totalHorasPlan = Number(plan.totalHorasPlan) > 0 ? Number(plan.totalHorasPlan) : (horasObligatorias + horasLibre);
 
   const planFinal: PlanEstudioCurricular = {
     ...plan,

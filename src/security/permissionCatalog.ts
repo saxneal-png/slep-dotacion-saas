@@ -201,6 +201,21 @@ export const PERMISOS_POR_DEFECTO: Record<RolId, PermisoKey[]> = {
 /** Roles autorizados para crear/combinar cursos en establecimientos. */
 export const ROLES_PUEDEN_CREAR_CURSOS: RolId[] = ['super_usuario', 'coordinador_uatp', 'asesor_uatp'];
 
+/** Roles autorizados para agregar, editar y eliminar asignaturas del plan de estudio de cursos. */
+export const ROLES_PUEDEN_EDITAR_ASIGNATURAS_PLAN: RolId[] = [
+  'super_usuario',
+  'asesor_uatp',
+  'director_establecimiento'
+];
+
+export function puedeEditarAsignaturasPlanCurso(
+  rol: RolId | null | undefined,
+  todosLosRoles: RolId[] = []
+): boolean {
+  const efectivos = rol ? [rol, ...todosLosRoles] : todosLosRoles;
+  return efectivos.some(r => ROLES_PUEDEN_EDITAR_ASIGNATURAS_PLAN.includes(r));
+}
+
 /** Roles pertenecientes al nivel central (habilitados para módulos territoriales restringidos). */
 export const ROLES_SOLO_NIVEL_CENTRAL: RolId[] = [
   'super_usuario',

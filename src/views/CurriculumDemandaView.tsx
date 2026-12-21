@@ -11,7 +11,8 @@ import {
   Docente,
   AsignacionHoraria,
   EstamentoDocente,
-  PlanEstudioCurricular
+  PlanEstudioCurricular,
+  AsignaturaPlanEstudio
 } from '../types';
 import {
   PLANES_MINEDUC,
@@ -60,11 +61,12 @@ import { ModalReconciliarMalla } from '../components/ModalReconciliarMalla';
 import { analizarSincronizacionDotacion } from '../services/reconciliacionDotacionService';
 import { CursoModalForm } from './curriculum/components/CursoModalForm';
 import { CursoNeeModal } from './curriculum/components/CursoNeeModal';
-import { MallaPlanPanel } from './curriculum/components/MallaPlanPanel';
+import { MallaPlanPanel, AsignaturaInputPlan } from './curriculum/components/MallaPlanPanel';
 import { PersonalizarPlanColegioModal } from './curriculum/components/PersonalizarPlanColegioModal';
 import { CurriculumStatsHeader } from './curriculum/components/CurriculumStatsHeader';
 import { CurriculumFilterBar } from './curriculum/components/CurriculumFilterBar';
 import { usePermisos } from '../security/PermisosContext';
+import { puedeEditarAsignaturasPlanCurso } from '../security/permissionCatalog';
 import { NIVELES_TP_ESPECIALIDADES } from './curriculum/types';
 
 export interface CurriculumDemandaViewProps {
@@ -145,10 +147,10 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
   onSincronizarMalla,
   onGestionarPlanes
 }) => {
-  const { can, rol, esSuperUsuario } = usePermisos();
+  const { can, rol, todosLosRoles, esSuperUsuario } = usePermisos();
   const puedeCrearCursos = can('curriculum.crear');
   const puedeEliminarCursos = can('curriculum.eliminar');
-  const puedePersonalizarPlan = can('curriculum.editar') || can('planes_estudio.editar');
+  const puedePersonalizarPlan = puedeEditarAsignaturasPlanCurso(rol, todosLosRoles);
   const puedeEditarProporcion = esSuperUsuario || rol === 'asesor_uatp';
 
   // Modal de Curso Avanzado
@@ -352,6 +354,218 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
   const infoPlanActivo = useMemo(() => {
     return resolverPlanCurso(cursoActivo || null, planesDb);
   }, [cursoActivo, planesDb]);
+
+  const slugPlanSegment = (s: string) =>
+    s
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '');
+
+  const normEspecialidadTp = (esp?: string | null) => (esp || '').trim().toLowerCase();
+
+  const planColegioExistente = useMemo<PlanEstudioCurricular | null>(() => {
+    if (!cursoActivo || !colegio) return null;
+    const espSlug = cursoActivo.especialidadTp ? slugPlanSegment(cursoActivo.especialidadTp) : '';
+    const regObjetivo = cursoActivo.regimen === 'JEC' ? 'JEC' : 'No JEC';
+    return (
+      planesDb.find(p => {
+        if (p.rbd !== colegio.rbd) return false;
+        if (cursoActivo.planEstudioId && p.id === cursoActivo.planEstudioId) return true;
+        const mismoNivelRegimen =
+          p.nivel.trim().toLowerCase() === cursoActivo.nivel.trim().toLowerCase() &&
+          p.regimen === regObjetivo;
+        if (!mismoNivelRegimen) return false;
+        if (espSlug) {
+          return p.id.endsWith(`_${espSlug}`);
+        }
+        return true;
+      }) || null
+    );
+  }, [planesDb, colegio, cursoActivo]);
+
+  const construirPlanBaseColegio = (): PlanEstudioCurricular | null => {
+    if (!cursoActivo || !colegio) return null;
+    const regObjetivo: 'JEC' | 'No JEC' = cursoActivo.regimen === 'JEC' ? 'JEC' : 'No JEC';
+    const espSlug = cursoActivo.especialidadTp ? slugPlanSegment(cursoActivo.especialidadTp) : '';
+    const idBase = planColegioExistente?.id
+      ? planColegioExistente.id
+      : espSlug
+        ? `colegio_${colegio.rbd}_${slugPlanSegment(cursoActivo.nivel)}_${slugPlanSegment(regObjetivo)}_${espSlug}`
+        : `colegio_${colegio.rbd}_${slugPlanSegment(cursoActivo.nivel)}_${slugPlanSegment(regObjetivo)}`;
+
+    const asignaturasBase: AsignaturaPlanEstudio[] =
+      planColegioExistente && planColegioExistente.asignaturas.length > 0
+        ? planColegioExistente.asignaturas.map((a, idx) => ({
+            ...a,
+            id: a.id || `asig-base-${idx}`
+          }))
+        : infoPlanActivo.asignaturas.map((a, idx) => ({
+            id: `asig-base-${idx}`,
+            nombre: a.nombre,
+            horasSemanales: a.horas,
+            caracter: (a.caracter as any) || 'Obligatoria'
+          }));
+
+    const horasLibre =
+      planColegioExistente?.horasLibreDisposicion ?? infoPlanActivo.horasLibreDisposicion ?? 0;
+    const sumaBase = asignaturasBase.reduce((s, a) => s + (Number(a.horasSemanales) || 0), 0);
+
+    return {
+      ...(planColegioExistente || {}),
+      id: idBase,
+      rbd: colegio.rbd,
+      nivel: cursoActivo.nivel,
+      regimen: regObjetivo,
+      categoria: (planColegioExistente?.categoria || infoPlanActivo.categoria || 'OTRO') as any,
+      documento: planColegioExistente?.documento || `Plan Personalizado ${colegio.nombre}`,
+      decretoSupremo: planColegioExistente?.decretoSupremo || `Personalizado RBD ${colegio.rbd}`,
+      totalHorasSemanalesObligatorias: sumaBase,
+      horasLibreDisposicion: horasLibre,
+      totalHorasPlan: sumaBase + horasLibre,
+      asignaturas: asignaturasBase,
+      esPersonalizado: true
+    };
+  };
+
+  const handleGuardarPlanColegio = async (
+    planColegio: PlanEstudioCurricular,
+    renombres?: { anterior: string; nuevo: string }[]
+  ) => {
+    if (!colegio || !cursoActivo) return;
+    const espSlug = cursoActivo.especialidadTp ? slugPlanSegment(cursoActivo.especialidadTp) : '';
+    const regObjetivo: 'JEC' | 'No JEC' = planColegio.regimen === 'JEC' ? 'JEC' : 'No JEC';
+    const planConId: PlanEstudioCurricular =
+      planColegio.id && planColegio.id.startsWith(`colegio_${colegio.rbd}_`)
+        ? planColegio
+        : {
+            ...planColegio,
+            id: espSlug
+              ? `colegio_${colegio.rbd}_${slugPlanSegment(planColegio.nivel)}_${slugPlanSegment(regObjetivo)}_${espSlug}`
+              : `colegio_${colegio.rbd}_${slugPlanSegment(planColegio.nivel)}_${slugPlanSegment(regObjetivo)}`
+          };
+
+    const guardado = await guardarPlanEstudioColegio(colegio.rbd, planConId);
+    await recargarPlanesColegio();
+
+    const cursosMismoNivel = cursos.filter(
+      c =>
+        c.rbd === colegio.rbd &&
+        c.nivel.trim().toLowerCase() === guardado.nivel.trim().toLowerCase() &&
+        c.regimen === guardado.regimen &&
+        normEspecialidadTp(c.especialidadTp) === normEspecialidadTp(cursoActivo.especialidadTp)
+    );
+    for (const c of cursosMismoNivel) {
+      if (c.planEstudioId !== guardado.id) {
+        await onGuardarCurso({ ...c, planEstudioId: guardado.id });
+      }
+    }
+
+    if (renombres && renombres.length > 0 && onGuardarAsignacion) {
+      const idsCursosNivel = new Set(cursosMismoNivel.map(c => c.id));
+      for (const r of renombres) {
+        const prevNorm = r.anterior.trim().toLowerCase();
+        const asigsAfectadas = asignaciones.filter(
+          a =>
+            a.cursoId &&
+            idsCursosNivel.has(a.cursoId) &&
+            (a.asignatura || '').trim().toLowerCase() === prevNorm
+        );
+        for (const a of asigsAfectadas) {
+          await onGuardarAsignacion({ ...a, asignatura: r.nuevo });
+        }
+      }
+    }
+
+    if (onSincronizarMalla) {
+      await onSincronizarMalla();
+    }
+  };
+
+  const handleRestaurarPlanOficial = async (planId: string) => {
+    if (!colegio) return;
+    await eliminarPlanEstudioColegio(colegio.rbd, planId);
+    await recargarPlanesColegio();
+    for (const c of cursos) {
+      if (c.planEstudioId === planId) {
+        await onGuardarCurso({ ...c, planEstudioId: undefined });
+      }
+    }
+    if (onSincronizarMalla) {
+      await onSincronizarMalla();
+    }
+  };
+
+  const handleAgregarAsignaturaPlan = async (nueva: AsignaturaInputPlan) => {
+    const base = construirPlanBaseColegio();
+    if (!base) return;
+    const nuevasAsigs: AsignaturaPlanEstudio[] = [
+      ...base.asignaturas,
+      {
+        id: `asig-custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        nombre: nueva.nombre.trim(),
+        horasSemanales: nueva.horasSemanales,
+        caracter: nueva.caracter
+      }
+    ];
+    const suma = nuevasAsigs.reduce((s, a) => s + (Number(a.horasSemanales) || 0), 0);
+    const libre = Math.max(0, Number(base.horasLibreDisposicion) || 0);
+    await handleGuardarPlanColegio({
+      ...base,
+      asignaturas: nuevasAsigs,
+      totalHorasSemanalesObligatorias: suma,
+      totalHorasPlan: suma + libre
+    });
+  };
+
+  const handleEditarAsignaturaPlan = async (
+    idx: number,
+    nombreAnterior: string,
+    editada: AsignaturaInputPlan
+  ) => {
+    const base = construirPlanBaseColegio();
+    if (!base) return;
+    const nuevasAsigs = base.asignaturas.map((a, i) =>
+      i === idx
+        ? {
+            ...a,
+            nombre: editada.nombre.trim(),
+            horasSemanales: editada.horasSemanales,
+            caracter: editada.caracter
+          }
+        : a
+    );
+    const suma = nuevasAsigs.reduce((s, a) => s + (Number(a.horasSemanales) || 0), 0);
+    const libre = Math.max(0, Number(base.horasLibreDisposicion) || 0);
+    const renombres =
+      nombreAnterior.trim().toLowerCase() !== editada.nombre.trim().toLowerCase()
+        ? [{ anterior: nombreAnterior.trim(), nuevo: editada.nombre.trim() }]
+        : undefined;
+    await handleGuardarPlanColegio(
+      {
+        ...base,
+        asignaturas: nuevasAsigs,
+        totalHorasSemanalesObligatorias: suma,
+        totalHorasPlan: suma + libre
+      },
+      renombres
+    );
+  };
+
+  const handleEliminarAsignaturaPlan = async (idx: number) => {
+    const base = construirPlanBaseColegio();
+    if (!base || base.asignaturas.length <= 1) return;
+    const nuevasAsigs = base.asignaturas.filter((_, i) => i !== idx);
+    const suma = nuevasAsigs.reduce((s, a) => s + (Number(a.horasSemanales) || 0), 0);
+    const libre = Math.max(0, Number(base.horasLibreDisposicion) || 0);
+    await handleGuardarPlanColegio({
+      ...base,
+      asignaturas: nuevasAsigs,
+      totalHorasSemanalesObligatorias: suma,
+      totalHorasPlan: suma + libre
+    });
+  };
 
   const esCursoTp = Boolean(
     cursoActivo && (
@@ -1535,7 +1749,7 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
                         title="Crear asignaturas o personalizar las horas del plan exclusivamente para este establecimiento"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
-                        <span>Personalizar Plan de la Escuela</span>
+                        <span>Editar Asignaturas del Plan</span>
                       </button>
                     )}
                   </div>
@@ -2186,8 +2400,17 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
                 <MallaPlanPanel
                   planActivo={planActivo}
                   infoPlanActual={infoPlanActivo}
+                  puedeEditarAsignaturas={puedePersonalizarPlan}
                   onGestionarPlanes={onGestionarPlanes}
                   onPersonalizarPlanColegio={puedePersonalizarPlan ? () => setModalPersonalizarPlanOpen(true) : undefined}
+                  onAgregarAsignatura={puedePersonalizarPlan ? handleAgregarAsignaturaPlan : undefined}
+                  onEditarAsignatura={puedePersonalizarPlan ? handleEditarAsignaturaPlan : undefined}
+                  onEliminarAsignatura={puedePersonalizarPlan ? handleEliminarAsignaturaPlan : undefined}
+                  onRestaurarPlanOficial={
+                    puedePersonalizarPlan && planColegioExistente
+                      ? () => handleRestaurarPlanOficial(planColegioExistente.id)
+                      : undefined
+                  }
                 />
               )}
             </div>
@@ -2215,46 +2438,16 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
       )}
 
       {/* MODAL PERSONALIZAR PLAN DE ESTUDIO DEL ESTABLECIMIENTO (SIN AFECTAR BASE GENERAL) */}
-      {cursoActivo && (
+      {puedePersonalizarPlan && cursoActivo && (
         <PersonalizarPlanColegioModal
           isOpen={modalPersonalizarPlanOpen}
           onClose={() => setModalPersonalizarPlanOpen(false)}
           colegio={colegio}
           curso={cursoActivo}
           infoPlanActual={infoPlanActivo}
-          planColegioExistente={
-            planesDb.find(
-              p =>
-                p.rbd === colegio.rbd &&
-                (p.id === cursoActivo.planEstudioId ||
-                  (p.nivel.trim().toLowerCase() === cursoActivo.nivel.trim().toLowerCase() &&
-                    p.regimen === cursoActivo.regimen))
-            ) || null
-          }
-          onGuardarPlanColegio={async (planColegio) => {
-            const guardado = await guardarPlanEstudioColegio(colegio.rbd, planColegio);
-            await recargarPlanesColegio();
-            const cursosMismoNivel = cursos.filter(
-              c =>
-                c.rbd === colegio.rbd &&
-                c.nivel.trim().toLowerCase() === guardado.nivel.trim().toLowerCase() &&
-                c.regimen === guardado.regimen
-            );
-            for (const c of cursosMismoNivel) {
-              if (c.planEstudioId !== guardado.id) {
-                await onGuardarCurso({ ...c, planEstudioId: guardado.id });
-              }
-            }
-          }}
-          onRestaurarPlanOficial={async (planId) => {
-            await eliminarPlanEstudioColegio(colegio.rbd, planId);
-            await recargarPlanesColegio();
-            for (const c of cursos) {
-              if (c.planEstudioId === planId) {
-                await onGuardarCurso({ ...c, planEstudioId: undefined });
-              }
-            }
-          }}
+          planColegioExistente={planColegioExistente}
+          onGuardarPlanColegio={handleGuardarPlanColegio}
+          onRestaurarPlanOficial={handleRestaurarPlanOficial}
         />
       )}
 
