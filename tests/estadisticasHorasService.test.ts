@@ -798,4 +798,164 @@ describe('Indicadores ejecutivos de decisión (Holgura Contrata vs Titular, Desa
     expect(terr.porComuna['Chillán'].horasLibresTitular).toBe(30);
     expect(terr.indicadoresDecision.colegiosConDesajusteInternoCount).toBe(2);
   });
+
+  it('debe excluir cursos EPJA de la demanda PIE normativa', () => {
+    const cursosEpjaYRegular: CursoSae[] = [
+      {
+        id: 'c-epja-1',
+        rbd: '7777',
+        nivel: '1° Nivel Medio EPJA',
+        letra: 'A',
+        regimen: 'SIN_JEC',
+        cupoSae: 30,
+        matriculaProyectada: 25,
+        alumnosNeet: 5,
+        alumnosNeep: 2
+      },
+      {
+        id: 'c-reg-1',
+        rbd: '7777',
+        nivel: '1° Básico',
+        letra: 'A',
+        regimen: 'JEC',
+        cupoSae: 35,
+        matriculaProyectada: 30,
+        alumnosNeet: 5,
+        alumnosNeep: 2
+      }
+    ];
+
+    const statsSoloEpja = calcularEstadisticasColegio(colegioBase, [cursosEpjaYRegular[0]], [], [], []);
+    expect(statsSoloEpja.horasDemandaPieNormativa).toBe(0);
+    expect(statsSoloEpja.horasColaborativasDemandadasPie).toBe(0);
+
+    const statsAmbos = calcularEstadisticasColegio(colegioBase, cursosEpjaYRegular, [], [], []);
+    const statsSoloRegular = calcularEstadisticasColegio(colegioBase, [cursosEpjaYRegular[1]], [], [], []);
+    expect(statsAmbos.horasDemandaPieNormativa).toBe(statsSoloRegular.horasDemandaPieNormativa);
+    expect(statsAmbos.horasColaborativasDemandadasPie).toBe(statsSoloRegular.horasColaborativasDemandadasPie);
+  });
+
+  it('debe excluir asignaciones PIE / Trabajo Colaborativo Art. 86 transversales de horasAulaDemandadasPlan', () => {
+    const docentes: Docente[] = [
+      {
+        id: 'd-pie-t',
+        rbd: '7777',
+        run: '18.111.111-1',
+        nombres: 'Docente',
+        apellidos: 'PIE',
+        calidadJuridica: 'CONTRATA',
+        estamento: 'DOCENTE_DIFERENCIAL',
+        horasContrato: 44,
+        horasPieContrata: 44
+      }
+    ];
+
+    const asigs: AsignacionHoraria[] = [
+      {
+        id: 'asig-pie-trans',
+        rbd: '7777',
+        cursoId: 'TRANSVERSAL',
+        docenteId: 'd-pie-t',
+        asignatura: 'Apoyo PIE - Aula de Recursos',
+        tipoApoyo: 'Decreto 170',
+        horasPedagogicasAula: 6
+      },
+      {
+        id: 'asig-art86-trans',
+        rbd: '7777',
+        cursoId: 'SIN_CURSO',
+        docenteId: 'd-pie-t',
+        asignatura: 'Trabajo Colaborativo Art. 86',
+        esTrabajoColaborativo: true,
+        horasPedagogicasAula: 4
+      },
+      {
+        id: 'asig-taller-trans',
+        rbd: '7777',
+        cursoId: 'TRANSVERSAL',
+        docenteId: 'd-pie-t',
+        asignatura: 'Taller de Robótica',
+        horasPedagogicasAula: 2
+      }
+    ];
+
+    const statsSinTrans = calcularEstadisticasColegio(colegioBase, cursoBase, docentes, [], []);
+    const statsConTrans = calcularEstadisticasColegio(colegioBase, cursoBase, docentes, asigs, []);
+
+    // Solo el taller institucional de 2 HA debe sumarse a la demanda del plan; PIE y Art. 86 quedan excluidos
+    expect(statsConTrans.horasAulaDemandadasPlan).toBe(statsSinTrans.horasAulaDemandadasPlan + 2);
+  });
+
+  it('debe derivar horas institucionales desde funcionesNoAula cuando existan elementos', () => {
+    const docentes: Docente[] = [
+      {
+        id: 'd-inst-fn',
+        rbd: '7777',
+        run: '19.222.222-2',
+        nombres: 'Directivo',
+        apellidos: 'Multifunción',
+        calidadJuridica: 'TITULAR',
+        estamento: 'DOCENTE_DIRECTIVO',
+        horasContrato: 44,
+        horasSubvencionGeneralTitular: 44,
+        // Campos planos legados intencionalmente distintos para verificar precedencia de funcionesNoAula
+        horasDirectivas: 5,
+        funcionesNoAula: [
+          { id: 'fn-1', tipo: 'DIRECTIVA', nombre: 'Dirección', horas: 12 },
+          { id: 'fn-2', tipo: 'INSPECTORIA', nombre: 'Inspectoría General', horas: 8 },
+          { id: 'fn-3', tipo: 'UTP', nombre: 'Jefatura UTP', horas: 6 },
+          { id: 'fn-4', tipo: 'ORIENTACION', nombre: 'Orientación', horas: 4 },
+          { id: 'fn-5', tipo: 'CRA', nombre: 'Encargado CRA', horas: 5 },
+          { id: 'fn-6', tipo: 'GREMIAL', nombre: 'Fuero Gremial', horas: 3 }
+        ]
+      }
+    ];
+
+    const stats = calcularEstadisticasColegio(colegioBase, cursoBase, docentes, [], []);
+
+    expect(stats.horasDirectivas).toBe(12);
+    expect(stats.horasInspectorGeneral).toBe(8);
+    expect(stats.horasTecnicoPedagogicas).toBe(10); // UTP (6) + ORIENTACION (4)
+    expect(stats.horasCoordinacion).toBe(8); // CRA (5) + GREMIAL (3)
+    expect(stats.horasInstitucionalesTotal).toBe(38);
+    expect(stats.porcentajeInstitucional).toBeGreaterThan(0);
+  });
+
+  it('debe evitar doble conteo cuando coexisten titular activo y vacante condicional de egreso', () => {
+    const docentes: Docente[] = [
+      {
+        id: 'd-tit-activo',
+        rbd: '7777',
+        periodo: 2027,
+        run: '12.345.678-5',
+        nombres: 'Titular',
+        apellidos: 'Activo',
+        calidadJuridica: 'TITULAR',
+        estamento: 'DOCENTE_AULA',
+        horasContrato: 44,
+        horasSubvencionGeneralTitular: 44,
+        situacionFinalGdp: 'Continuidad'
+      },
+      {
+        id: 'd-vac-cond',
+        rbd: '7777',
+        periodo: 2027,
+        run: '99.999.999-9',
+        nombres: 'Vacante',
+        apellidos: 'Condicional Egreso',
+        calidadJuridica: 'CONTRATA',
+        estamento: 'DOCENTE_AULA',
+        horasContrato: 44,
+        horasSubvencionGeneralContrata: 44,
+        vacanteCondicional: true,
+        tipoVacante: 'CONDICIONAL_EGRESO',
+        reemplazoDeRun: '12.345.678-5'
+      }
+    ];
+
+    const stats = calcularEstadisticasColegio(colegioBase, cursoBase, docentes, [], []);
+
+    expect(stats.totalDocentes).toBe(1);
+    expect(stats.horasContratoTotal).toBe(44);
+  });
 });

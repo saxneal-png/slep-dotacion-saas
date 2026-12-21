@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Header } from './components/Header';
 import { LoadingAnimation } from './components/LoadingAnimation';
+import { ModuleErrorBoundary } from './components/ModuleErrorBoundary';
 const SchoolNavigatorModal = React.lazy(() => import('./components/SchoolNavigatorModal').then(m => ({ default: m.SchoolNavigatorModal })));
 const SaveBackupModal = React.lazy(() => import('./components/SaveBackupModal').then(m => ({ default: m.SaveBackupModal })));
 const DotacionCopilotDrawer = React.lazy(() => import('./components/DotacionCopilotDrawer').then(m => ({ default: m.DotacionCopilotDrawer })));
@@ -10,7 +11,6 @@ const GestionEstablecimientosModal = React.lazy(() => import('./components/Gesti
 const PanelActividadTiempoRealModal = React.lazy(() => import('./components/PanelActividadTiempoRealModal').then(m => ({ default: m.PanelActividadTiempoRealModal })));
 import { Sparkles } from 'lucide-react';
 
-const CarteraView = React.lazy(() => import('./views/CarteraView').then(m => ({ default: m.CarteraView })));
 const ColegiosAsesoradosView = React.lazy(() => import('./views/ColegiosAsesoradosView').then(m => ({ default: m.ColegiosAsesoradosView })));
 const ConfiguracionesGeneralesView = React.lazy(() => import('./views/ConfiguracionesGeneralesView').then(m => ({ default: m.ConfiguracionesGeneralesView })));
 const SalasSaeView = React.lazy(() => import('./views/SalasSaeView').then(m => ({ default: m.SalasSaeView })));
@@ -77,7 +77,6 @@ import {
   reiniciarTodaLaBaseDatos
 } from './database/db';
 
-import { checkAndSeedInitialData } from './database/seedData';
 import { SupabaseDotacionService } from './services/supabaseDotacionService';
 import { isSupabaseEnabled, supabase } from './services/supabaseClient';
 import { notificarMutacionLocalEmitida } from './services/colaboracionService';
@@ -283,9 +282,25 @@ export const App: React.FC = () => {
   const [workspaceInitialTab, setWorkspaceInitialTab] = useState<'balanza' | 'jardin_vtf' | 'docentes' | 'necesidades' | 'asistentes' | 'cursos' | 'pie' | 'salas'>('balanza');
   const [workspaceDocentesInitialModo, setWorkspaceDocentesInitialModo] = useState<'drawer' | 'split' | 'sabana' | 'optimizador' | null>(null);
 
+  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimeoutRef.current !== null) {
+        clearTimeout(toastTimeoutRef.current);
+      }
+    };
+  }, []);
+
   const mostrarMensaje = (mensaje: string, tipo: 'success' | 'error' = 'success') => {
+    if (toastTimeoutRef.current !== null) {
+      clearTimeout(toastTimeoutRef.current);
+    }
     setNotificacion({ tipo, mensaje });
-    setTimeout(() => setNotificacion(null), 4000);
+    toastTimeoutRef.current = setTimeout(() => {
+      setNotificacion(null);
+      toastTimeoutRef.current = null;
+    }, 4000);
   };
 
   // Validación reactiva, remota y en tiempo real de la vigencia de la sesión activa
@@ -491,6 +506,7 @@ export const App: React.FC = () => {
     try {
       const activeSession = sessionOverride !== undefined ? sessionOverride : (session || AuthService.getSessionActual());
       await getDb();
+      const { checkAndSeedInitialData } = await import('./database/seedData');
       await checkAndSeedInitialData();
 
       let listEst = await listarEstablecimientos();
@@ -1218,6 +1234,7 @@ export const App: React.FC = () => {
           console.warn('[handleReiniciarBaseDatos] Aviso eliminando en Supabase:', cloudErr);
         }
       }
+      const { checkAndSeedInitialData } = await import('./database/seedData');
       await checkAndSeedInitialData();
       await cargarDatos(2027);
       const list = await listarEstablecimientos();
@@ -1501,6 +1518,7 @@ export const App: React.FC = () => {
 
       {/* Contenedor Principal de Vistas */}
       <main className="flex-1 max-w-[1920px] w-full mx-auto px-3 sm:px-5 lg:px-6 py-3 sm:py-5">
+        <ModuleErrorBoundary moduleName={vistaActiva} key={vistaActiva}>
         <React.Suspense
           fallback={<LoadingAnimation variant="inline" />}
         >
@@ -1520,6 +1538,7 @@ export const App: React.FC = () => {
             todosLosAsistentes={todosLosAsistentes}
             todasLasSalas={todasLasSalas}
             todasLasAsignaciones={todasLasAsignaciones}
+            diagnosticosPrecalculados={diagnosticosTodosColegios}
             periodoActivo={periodoActivo}
             onGuardarColegio={handleGuardarColegio}
             onAbrirConfiguraciones={() => setVistaActiva('configuraciones')}
@@ -1705,6 +1724,8 @@ export const App: React.FC = () => {
           <AsistentesDotacionView
             colegio={colegioActivo}
             asistentes={asistentes}
+            todosLosAsistentes={todosLosAsistentes}
+            todosLosColegios={colegiosPermitidos}
             matricula={cursos.reduce((sum, c) => sum + (c.matriculaProyectada || 0), 0)}
             salasParvulo={salas.filter((s) => s.tipo === 'PARVULARIA').length}
             periodoActivo={periodoActivo}
@@ -1797,12 +1818,13 @@ export const App: React.FC = () => {
         )}
 
         </React.Suspense>
+        </ModuleErrorBoundary>
       </main>
 
       {session && (
         <React.Suspense fallback={null}>
       {/* Modal Navegador Rápido de Colegios (Spotlight / Ctrl+K) */}
-      {(!permisos || permisos.puedeAccederTodasEscuelas) && (
+      {modalNavegadorAbierto && (!permisos || permisos.puedeAccederTodasEscuelas) && (
         <SchoolNavigatorModal
           isOpen={modalNavegadorAbierto}
           onClose={() => setModalNavegadorAbierto(false)}
@@ -1821,7 +1843,7 @@ export const App: React.FC = () => {
       )}
 
       {/* Modal Centro de Guardado y Respaldos */}
-      {(!permisos || permisos.puedeConfigurarSistema) && (
+      {modalRespaldosAbierto && (!permisos || permisos.puedeConfigurarSistema) && (
         <SaveBackupModal
           isOpen={modalRespaldosAbierto}
           onClose={() => setModalRespaldosAbierto(false)}
@@ -1843,33 +1865,37 @@ export const App: React.FC = () => {
       )}
 
       {/* Panel Lateral Retráctil: ¡Qué no va a saber! IA */}
-      <DotacionCopilotDrawer
-        isOpen={modalCopilotAbierto}
-        onClose={() => setModalCopilotAbierto(false)}
-        establecimiento={colegioActivo}
-        periodo={periodoActivo}
-        salas={salas}
-        cursos={cursos}
-        docentes={docentes}
-        asignaciones={asignaciones}
-        todosLosDocentesTerritorio={todosLosDocentes}
-        todosLosEstablecimientos={colegios}
-      />
+      {modalCopilotAbierto && (
+        <DotacionCopilotDrawer
+          isOpen={modalCopilotAbierto}
+          onClose={() => setModalCopilotAbierto(false)}
+          establecimiento={colegioActivo}
+          periodo={periodoActivo}
+          salas={salas}
+          cursos={cursos}
+          docentes={docentes}
+          asignaciones={asignaciones}
+          todosLosDocentesTerritorio={todosLosDocentes}
+          todosLosEstablecimientos={colegios}
+        />
+      )}
 
       {/* Modal Wizard de Traspaso y Proyección 2026 -> 2027 */}
-      <ModalTraspasoDotacion
-        isOpen={modalTraspasoAbierto}
-        onClose={() => setModalTraspasoAbierto(false)}
-        colegioActivo={colegioActivo}
-        colegios={colegiosPermitidos}
-        periodoOrigen={2026}
-        periodoDestino={2027}
-        onTraspasoCompletado={async (rbd, destino) => {
-          await cargarDatos(destino);
-          if (colegioActivo) await cargarDatosColegio(colegioActivo.rbd, destino);
-          mostrarMensaje(`✓ Traspaso completado exitosamente para el periodo ${destino}.`);
-        }}
-      />
+      {modalTraspasoAbierto && (
+        <ModalTraspasoDotacion
+          isOpen={modalTraspasoAbierto}
+          onClose={() => setModalTraspasoAbierto(false)}
+          colegioActivo={colegioActivo}
+          colegios={colegiosPermitidos}
+          periodoOrigen={2026}
+          periodoDestino={2027}
+          onTraspasoCompletado={async (rbd, destino) => {
+            await cargarDatos(destino);
+            if (colegioActivo) await cargarDatosColegio(colegioActivo.rbd, destino);
+            mostrarMensaje(`✓ Traspaso completado exitosamente para el periodo ${destino}.`);
+          }}
+        />
+      )}
 
       {/* Modal Cambiar Mi Contraseña */}
       {session && (
@@ -1882,29 +1908,33 @@ export const App: React.FC = () => {
       )}
 
       {/* Modal Comparador Periodos */}
-      <ComparadorPeriodosModal
-        isOpen={modalComparadorAbierto}
-        onClose={() => setModalComparadorAbierto(false)}
-        colegioActivo={colegioActivo}
-        colegios={colegios}
-        onPeriodoActualizado={async () => {
-          await cargarDatos(periodoActivo);
-          if (colegioActivo) await cargarDatosColegio(colegioActivo.rbd, periodoActivo);
-        }}
-      />
+      {modalComparadorAbierto && (
+        <ComparadorPeriodosModal
+          isOpen={modalComparadorAbierto}
+          onClose={() => setModalComparadorAbierto(false)}
+          colegioActivo={colegioActivo}
+          colegios={colegios}
+          onPeriodoActualizado={async () => {
+            await cargarDatos(periodoActivo);
+            if (colegioActivo) await cargarDatosColegio(colegioActivo.rbd, periodoActivo);
+          }}
+        />
+      )}
 
       {/* Modal Exclusivo Super Usuario: Gestión de Establecimientos (Agregar y Eliminar) */}
-      <GestionEstablecimientosModal
-        isOpen={modalGestionEstablecimientosAbierto}
-        onClose={() => setModalGestionEstablecimientosAbierto(false)}
-        colegios={colegios}
-        colegioActivo={colegioActivo}
-        onSelectColegio={handleSelectColegio}
-        onGuardarColegio={handleGuardarColegio}
-        onEliminarColegio={handleEliminarColegio}
-      />
+      {modalGestionEstablecimientosAbierto && (
+        <GestionEstablecimientosModal
+          isOpen={modalGestionEstablecimientosAbierto}
+          onClose={() => setModalGestionEstablecimientosAbierto(false)}
+          colegios={colegios}
+          colegioActivo={colegioActivo}
+          onSelectColegio={handleSelectColegio}
+          onGuardarColegio={handleGuardarColegio}
+          onEliminarColegio={handleEliminarColegio}
+        />
+      )}
 
-      {puedeVerMonitorActividad && (
+      {modalMonitorActividadAbierto && puedeVerMonitorActividad && (
         <PanelActividadTiempoRealModal
           isOpen={modalMonitorActividadAbierto}
           onClose={() => setModalMonitorActividadAbierto(false)}

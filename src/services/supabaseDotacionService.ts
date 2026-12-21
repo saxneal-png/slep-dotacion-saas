@@ -759,7 +759,7 @@ export class SupabaseDotacionService {
       const { data, error } = await q;
       if (error) {
         console.error(`[SupabaseDotacionService] Error recuperando filas de ${tableName} [range ${from}..${from + batchSize - 1}]:`, error);
-        break;
+        throw error;
       }
       if (!data || data.length === 0) break;
       allRows = allRows.concat(data as T[]);
@@ -1678,7 +1678,7 @@ export class SupabaseDotacionService {
       if (fetchAst) {
         if (astData.length > 0) {
           const asistentesObj = astData.map(mapAsistenteFromDb);
-          await guardarAsistentesBatch(asistentesObj, cleanRbd, periodo, true);
+          await guardarAsistentesBatch(asistentesObj, cleanRbd, periodo, true, true);
           astCount = asistentesObj.length;
         } else {
           db.run('DELETE FROM asistentes_educacion WHERE rbd = ? AND periodo = ?', [cleanRbd, periodo]);
@@ -2072,9 +2072,9 @@ export class SupabaseDotacionService {
           role: u.role,
           cargo: u.cargo || null,
           rbd_asignado: u.rbdAsignado || null,
-          cartera_rbds_json: JSON.stringify(u.carteraRbds || []),
-          asesores_supervisados_json: JSON.stringify(u.asesoresSupervisados || []),
-          comunas_permitidas_json: JSON.stringify(u.comunasPermitidas || []),
+          cartera_rbds_json: u.carteraRbds || [],
+          asesores_supervisados_json: u.asesoresSupervisados || [],
+          comunas_permitidas_json: u.comunasPermitidas || [],
           activo: u.activo !== false,
           debe_cambiar_password: u.debeCambiarPassword ?? false
         };

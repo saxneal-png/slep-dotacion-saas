@@ -227,12 +227,53 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
 
   // Resúmenes de sobreasignación considerando horas directivas, inspectoría, UTP, coordinaciones, taller SEP y trabajo colaborativo (Memorizado)
   const docentesAuditados = useMemo(() => {
+    // Pre-indexación O(N) para evitar loops anidados O(N²)
+    const asigsPorDocente = new Map<string, AsignacionHoraria[]>();
+    for (const a of asignaciones) {
+      let lista = asigsPorDocente.get(a.docenteId);
+      if (!lista) {
+        lista = [];
+        asigsPorDocente.set(a.docenteId, lista);
+      }
+      lista.push(a);
+
+      if (a.tieneCoDocente && a.coDocenteId && a.coDocenteId !== a.docenteId) {
+        let listaCo = asigsPorDocente.get(a.coDocenteId);
+        if (!listaCo) {
+          listaCo = [];
+          asigsPorDocente.set(a.coDocenteId, listaCo);
+        }
+        listaCo.push(a);
+      }
+    }
+
+    const cursosById = new Map<string, CursoSae>();
+    for (const c of cursos) {
+      cursosById.set(c.id, c);
+    }
+
+    const consolidadosByRun = new Map<string, DocenteConsolidadoTerritorial>();
+    for (const c of consolidadosTerritoriales) {
+      const runNorm = normalizarRut(c.run);
+      if (runNorm && !consolidadosByRun.has(runNorm)) {
+        consolidadosByRun.set(runNorm, c);
+      }
+    }
+
+    const cursosParvulariosColegio = cursos.filter(x => esNivelParvulario(x.nivel));
+    const regimenParvularioPredominante: '65_35' | '60_40' =
+      cursosParvulariosColegio.find(x => x.regimenProporcion)?.regimenProporcion ||
+      colegio.regimenProporcion ||
+      '65_35';
+
     return docentes.map(d => {
-      const asigs = asignaciones.filter(a => a.docenteId === d.id || (a.coDocenteId === d.id && a.tieneCoDocente));
+      const asigs = asigsPorDocente.get(d.id) || [];
       const asigsTrabajoColab = asigs.filter(a => a.docenteId === d.id && esAsignacionTrabajoColaborativo(a));
+      const trabajoColabIds = new Set(asigsTrabajoColab.map(a => a.id));
+
       const asigsCoDocencia = asigs.filter(
         a =>
-          !asigsTrabajoColab.includes(a) &&
+          !trabajoColabIds.has(a.id) &&
           ((a.coDocenteId === d.id && a.tieneCoDocente) ||
             a.esCoDocencia ||
             a.esAgrupacionFlexible ||
@@ -241,7 +282,12 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
             a.tipoApoyo === 'REFUERZO_AULA' ||
             a.tipoApoyo === 'APOYO_DOCENTE')
       );
-      const asigsTallerSep = asigs.filter(a => a.docenteId === d.id && (a.esTallerSep || a.tipoApoyo === 'TALLER_SEP') && !asigsCoDocencia.includes(a));
+      const coDocenciaIds = new Set(asigsCoDocencia.map(a => a.id));
+
+      const asigsTallerSep = asigs.filter(
+        a => a.docenteId === d.id && (a.esTallerSep || a.tipoApoyo === 'TALLER_SEP') && !coDocenciaIds.has(a.id)
+      );
+      const tallerSepIds = new Set(asigsTallerSep.map(a => a.id));
 
       const subTotalDoc = Number(d.horasSubvencionGeneralTitular || 0) + Number(d.horasSubvencionGeneralContrata || 0);
       const contratoSepDoc = Number(d.horasSepTitular || 0) + Number(d.horasSepContrata || 0);
@@ -282,14 +328,16 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
       );
 
       const asigsCoDocenciaPie = asigsCoDocencia.filter(a => esPieAsig(a));
-      const asigsCoDocenciaSep = asigsCoDocencia.filter(a => !asigsCoDocenciaPie.includes(a) && (esSepAsig(a) || isSepDoc));
+      const coDocenciaPieIds = new Set(asigsCoDocenciaPie.map(a => a.id));
+      const asigsCoDocenciaSep = asigsCoDocencia.filter(a => !coDocenciaPieIds.has(a.id) && (esSepAsig(a) || isSepDoc));
+      const coDocenciaSepIds = new Set(asigsCoDocenciaSep.map(a => a.id));
       const asigsCoDocenciaSubvGen = asigsCoDocencia.filter(a => 
-        !asigsCoDocenciaPie.includes(a) && 
-        !asigsCoDocenciaSep.includes(a)
+        !coDocenciaPieIds.has(a.id) && 
+        !coDocenciaSepIds.has(a.id)
       );
 
       const asigsAulaRegular = [
-        ...asigs.filter(a => a.docenteId === d.id && !asigsCoDocencia.includes(a) && !asigsTallerSep.includes(a) && !asigsTrabajoColab.includes(a)),
+        ...asigs.filter(a => a.docenteId === d.id && !coDocenciaIds.has(a.id) && !tallerSepIds.has(a.id) && !trabajoColabIds.has(a.id)),
         ...asigsCoDocenciaSubvGen
       ];
 
@@ -330,8 +378,9 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
         const tieneCurso = Boolean(a.cursoId && a.cursoId !== 'TRANSVERSAL' && a.cursoId !== 'SIN_CURSO');
         return tieneCurso && a.esProporcionDocente === true;
       });
+      const coDocenciaPieProporcionalIds = new Set(asigsCoDocenciaPieProporcional.map(a => a.id));
       const asigsCoDocenciaPieCronologicas = asigsCoDocenciaPie.filter(a => 
-        !asigsCoDocenciaPieProporcional.includes(a)
+        !coDocenciaPieProporcionalIds.has(a.id)
       );
 
       // Conversión rigurosa de horas cronológicas: para Docente de Aula (!isPieDoc), Trabajo Colaborativo Art. 86 es 1:1 cronológico
@@ -399,12 +448,6 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
 
       const isEducadoraParvuloDoc = esDocenteEducadoraParvulos(d);
 
-      const cursosParvulariosColegio = cursos.filter(x => esNivelParvulario(x.nivel));
-      const regimenParvularioPredominante: '65_35' | '60_40' =
-        cursosParvulariosColegio.find(x => x.regimenProporcion)?.regimenProporcion ||
-        colegio.regimenProporcion ||
-        '65_35';
-
       const esCurso60ParvORegular = (c: CursoSae | undefined): boolean => {
         const esParv = Boolean(c && esNivelParvulario(c.nivel));
         if (c?.regimenProporcion) return c.regimenProporcion === '60_40';
@@ -423,14 +466,14 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
 
       const ped65 = asigsDocenciaAulaEfectiva
         .filter(a => {
-          const c = cursos.find(x => x.id === a.cursoId);
+          const c = a.cursoId ? cursosById.get(a.cursoId) : undefined;
           return !esCurso60ParvORegular(c);
         })
         .reduce((s, a) => s + getHorasAulaLectivaAsig(a), 0);
 
       const ped60 = asigsDocenciaAulaEfectiva
         .filter(a => {
-          const c = cursos.find(x => x.id === a.cursoId);
+          const c = a.cursoId ? cursosById.get(a.cursoId) : undefined;
           return esCurso60ParvORegular(c);
         })
         .reduce((s, a) => s + getHorasAulaLectivaAsig(a), 0);
@@ -449,11 +492,11 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
 
       if (isEducadoraParvuloDoc && (ped65 > 0 || ped60 > 0)) {
         const minsEduc65 = asigsDocenciaAulaEfectiva
-          .filter(a => !esCurso60ParvORegular(cursos.find(x => x.id === a.cursoId)))
-          .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursos.find(x => x.id === a.cursoId), getHorasAulaLectivaAsig(a)), 0);
+          .filter(a => !esCurso60ParvORegular(a.cursoId ? cursosById.get(a.cursoId) : undefined))
+          .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, a.cursoId ? cursosById.get(a.cursoId) : undefined, getHorasAulaLectivaAsig(a)), 0);
         const minsEduc60 = asigsDocenciaAulaEfectiva
-          .filter(a => esCurso60ParvORegular(cursos.find(x => x.id === a.cursoId)))
-          .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursos.find(x => x.id === a.cursoId), getHorasAulaLectivaAsig(a)), 0);
+          .filter(a => esCurso60ParvORegular(a.cursoId ? cursosById.get(a.cursoId) : undefined))
+          .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, a.cursoId ? cursosById.get(a.cursoId) : undefined, getHorasAulaLectivaAsig(a)), 0);
 
         const match65 = buscarContratoMinimoParvulariaPorMinutos(minsEduc65, '65_35');
         const match60 = buscarContratoMinimoParvulariaPorMinutos(minsEduc60, '60_40');
@@ -491,7 +534,7 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
       const valSobre = isEducadoraParvuloDoc
         ? {
             estaSobreasignado: auditMulti.esInfractorExcesoLectivo,
-            horasAsignadas: Math.round((asigsDocenciaAulaEfectiva.reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursos.find(x => x.id === a.cursoId), getHorasAulaLectivaAsig(a)), 0) / 60) * 100) / 100,
+            horasAsignadas: Math.round((asigsDocenciaAulaEfectiva.reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, a.cursoId ? cursosById.get(a.cursoId) : undefined, getHorasAulaLectivaAsig(a)), 0) / 60) * 100) / 100,
             horasMaxLectivasPermitidas: Math.round(horasParaDocencia * (auditMulti.porcentajeLimitePonderado / 100) * 100) / 100,
             excesoHoras: Math.max(0, -auditMulti.saldoHoras),
             mensaje: auditMulti.esInfractorExcesoLectivo
@@ -509,30 +552,28 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
             });
 
       const runNorm = normalizarRut(d.run);
-      const docTerritorial = runNorm
-        ? consolidadosTerritoriales.find(c => normalizarRut(c.run) === runNorm)
-        : undefined;
+      const docTerritorial = runNorm ? consolidadosByRun.get(runNorm) : undefined;
 
       const sepPieTotalDoc = contratoSepDoc + contratoPieDoc;
       // Las horas de co-docencia de docentes de aula regular pueden ser financiadas con cualquier subvención (Subv. General, SEP o PIE).
       const asigsCurricularesTitulares = asigs.filter(
         a =>
           a.docenteId === d.id &&
-          !asigsCoDocencia.includes(a) &&
-          !asigsTallerSep.includes(a) &&
-          !asigsTrabajoColab.includes(a) &&
-          !esExentoImprocedenciaPieEspecial(d, cursos.find(x => x.id === a.cursoId))
+          !coDocenciaIds.has(a.id) &&
+          !tallerSepIds.has(a.id) &&
+          !trabajoColabIds.has(a.id) &&
+          !esExentoImprocedenciaPieEspecial(d, a.cursoId ? cursosById.get(a.cursoId) : undefined)
       );
       const pedCurricular65 = asigsCurricularesTitulares
         .filter(a => {
-          const c = cursos.find(x => x.id === a.cursoId);
+          const c = a.cursoId ? cursosById.get(a.cursoId) : undefined;
           return !esCurso60ParvORegular(c);
         })
         .reduce((s, a) => s + a.horasPedagogicasAula, 0);
 
       const pedCurricular60 = asigsCurricularesTitulares
         .filter(a => {
-          const c = cursos.find(x => x.id === a.cursoId);
+          const c = a.cursoId ? cursosById.get(a.cursoId) : undefined;
           return esCurso60ParvORegular(c);
         })
         .reduce((s, a) => s + a.horasPedagogicasAula, 0);
@@ -540,13 +581,13 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
       const pedTitularTotal = pedCurricular65 + pedCurricular60;
       const minsCurricularEduc65 = isEducadoraParvuloDoc
         ? asigsCurricularesTitulares
-            .filter(a => !esCurso60ParvORegular(cursos.find(x => x.id === a.cursoId)))
-            .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursos.find(x => x.id === a.cursoId), a.horasPedagogicasAula), 0)
+            .filter(a => !esCurso60ParvORegular(a.cursoId ? cursosById.get(a.cursoId) : undefined))
+            .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, a.cursoId ? cursosById.get(a.cursoId) : undefined, a.horasPedagogicasAula), 0)
         : 0;
       const minsCurricularEduc60 = isEducadoraParvuloDoc
         ? asigsCurricularesTitulares
-            .filter(a => esCurso60ParvORegular(cursos.find(x => x.id === a.cursoId)))
-            .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, cursos.find(x => x.id === a.cursoId), a.horasPedagogicasAula), 0)
+            .filter(a => esCurso60ParvORegular(a.cursoId ? cursosById.get(a.cursoId) : undefined))
+            .reduce((s, a) => s + calcularMinutosLectivosEducadoraAsig(a, a.cursoId ? cursosById.get(a.cursoId) : undefined, a.horasPedagogicasAula), 0)
         : 0;
       const reqSubvDoc = (pedTitularTotal > 0 ? (isEducadoraParvuloDoc ? (buscarContratoMinimoParvulariaPorMinutos(minsCurricularEduc65, '65_35').horasContrato + buscarContratoMinimoParvulariaPorMinutos(minsCurricularEduc60, '60_40').horasContrato) : (buscarContratoMinimoPorTabla(pedCurricular65, '65_35') + buscarContratoMinimoPorTabla(pedCurricular60, '60_40'))) : 0) + sumFuncionesNoAulaSubvGen;
       const esImprocedenteFinanciamiento = reqSubvDoc > subTotalDoc && sepPieTotalDoc > 0 && pedTitularTotal > 0;

@@ -21,10 +21,13 @@ import { decodificarArchivoSige } from '../services/sigeParserService';
 import { parsearAsistentesSige } from '../services/sigeAsistentesParser';
 import { exportarLevantamientoIndividualExcel } from '../services/analizador/asistentesLevantamientoExporter';
 import { usePermisos } from '../security/PermisosContext';
+import { evaluarTopeTerritorialAsistente } from '../services/auditoriaDocenteService';
 
 export interface AsistentesDotacionViewProps {
   colegio: Establecimiento;
   asistentes: AsistenteEducacion[];
+  todosLosAsistentes?: AsistenteEducacion[];
+  todosLosColegios?: Establecimiento[];
   matricula?: number;
   salasParvulo?: number;
   periodoActivo?: number;
@@ -70,6 +73,8 @@ const ESTAMENTO_LABELS: Record<EstamentoAsistente, { label: string; bg: string; 
 export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
   colegio,
   asistentes,
+  todosLosAsistentes,
+  todosLosColegios,
   matricula = 0,
   salasParvulo = 0,
   periodoActivo = 2027,
@@ -93,6 +98,7 @@ export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
   const [seccionGdpAbierta, setSeccionGdpAbierta] = useState(false);
   const [archivoExcel, setArchivoExcel] = useState<File | null>(null);
   const [modalPegarAbierto, setModalPegarAbierto] = useState(false);
+  const [confirmarExcesoTerritorial, setConfirmarExcesoTerritorial] = useState(false);
   const [notificacion, setNotificacion] = useState<{ tipo: 'success' | 'error'; mensaje: string } | null>(null);
 
   const diagnostico = useMemo(() => {
@@ -186,11 +192,13 @@ export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
       esInspectorPatio: false,
       activo: true
     });
+    setConfirmarExcesoTerritorial(false);
     setModalAbierto(true);
   };
 
   const abrirModalEditar = (a: AsistenteEducacion) => {
     setAsistenteEdicion({ ...a });
+    setConfirmarExcesoTerritorial(false);
     setModalAbierto(true);
   };
 
@@ -224,12 +232,66 @@ export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
     });
   };
 
+  const evaluacionTopeModal = useMemo(() => {
+    if (!modalAbierto || !asistenteEdicion) return null;
+    const hTotal = calcularHorasContratoDinamicas(asistenteEdicion);
+    const horasActual = hTotal > 0 ? hTotal : (Number(asistenteEdicion.horasContrato) || 0);
+    return evaluarTopeTerritorialAsistente({
+      run: asistenteEdicion.run || '',
+      rbdActual: colegio.rbd,
+      horasContratoActual: horasActual,
+      todosLosAsistentes: todosLosAsistentes || asistentes,
+      todosLosColegios: todosLosColegios || [colegio]
+    });
+  }, [modalAbierto, asistenteEdicion, colegio, todosLosAsistentes, asistentes, todosLosColegios]);
+
+  const handleAjustarAMargenDisponible = () => {
+    if (!asistenteEdicion || !evaluacionTopeModal) return;
+    const margen = Math.max(0, evaluacionTopeModal.margenDisponibleEnSlep);
+    const totalActual = calcularHorasContratoDinamicas(asistenteEdicion);
+    if (totalActual <= margen) return;
+
+    let restante = Number((totalActual - margen).toFixed(2));
+    const campos: (keyof AsistenteEducacion)[] = [
+      'horasSubvencionGeneralPlazoFijo',
+      'horasSubvencionGeneralIndefinido',
+      'horasSepPlazoFijo',
+      'horasSepIndefinido',
+      'horasPiePlazoFijo',
+      'horasPieIndefinido',
+      'horasProRetencion',
+      'horasHonorarios'
+    ];
+    const next: Partial<AsistenteEducacion> = { ...asistenteEdicion };
+    for (const campo of campos) {
+      if (restante <= 0) break;
+      const val = Number(next[campo]) || 0;
+      if (val > 0) {
+        const descuento = Math.min(val, restante);
+        (next as Record<string, unknown>)[campo] = Number((val - descuento).toFixed(2));
+        restante = Number((restante - descuento).toFixed(2));
+      }
+    }
+    next.horasContrato = calcularHorasContratoDinamicas(next);
+    next.esEquipoPie = (Number(next.horasPieIndefinido) || 0) + (Number(next.horasPiePlazoFijo) || 0) > 0;
+    setAsistenteEdicion(next);
+    setConfirmarExcesoTerritorial(false);
+  };
+
   const handleGuardarAsistente = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!asistenteEdicion) return;
 
     if (!asistenteEdicion.nombres?.trim() || !asistenteEdicion.cargoFuncion?.trim()) {
       setNotificacion({ tipo: 'error', mensaje: 'Debes ingresar el nombre y cargo del asistente.' });
+      return;
+    }
+
+    if (evaluacionTopeModal?.excedeLimite44h && !confirmarExcesoTerritorial) {
+      setNotificacion({
+        tipo: 'error',
+        mensaje: `El asistente supera el tope legal de ${evaluacionTopeModal.limiteLegal}h semanales en el SLEP (${evaluacionTopeModal.horasTotalesSlep}h totales). Ajusta las horas al margen disponible (${evaluacionTopeModal.margenDisponibleEnSlep}h) o confirma la regularización administrativa.`
+      });
       return;
     }
 
@@ -1161,6 +1223,74 @@ export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
                 </div>
               </div>
 
+              {/* Banner de Control Territorial SLEP (Tope legal 44h) */}
+              {evaluacionTopeModal && evaluacionTopeModal.excedeLimite44h && (
+                <div className="p-4 rounded-2xl bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 space-y-2.5 text-xs">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                    <div className="space-y-1 flex-1">
+                      <p className="font-black text-red-800 dark:text-red-200">
+                        {evaluacionTopeModal.esMultiEscuela
+                          ? `Alerta Territorial Multi-Escuela: Suma ${evaluacionTopeModal.horasTotalesSlep}h en el SLEP (Exceso +${evaluacionTopeModal.excesoHoras}h)`
+                          : `Alerta de Jornada: El contrato local (${evaluacionTopeModal.horasContratoActual}h) excede el tope legal de ${evaluacionTopeModal.limiteLegal}h`}
+                      </p>
+                      <p className="text-red-700 dark:text-red-300 leading-relaxed">
+                        {evaluacionTopeModal.esMultiEscuela ? (
+                          <>
+                            Este funcionario mantiene contratos vigentes en otros establecimientos:{' '}
+                            <strong>
+                              {evaluacionTopeModal.otrasEscuelas
+                                .map((o) => `${o.nombreColegio} (${o.horasContrato}h)`)
+                                .join(', ')}
+                            </strong>
+                            . Margen disponible en este establecimiento:{' '}
+                            <strong>{evaluacionTopeModal.margenDisponibleEnSlep}h</strong>.
+                          </>
+                        ) : (
+                          <>
+                            La suma de las fuentes de financiamiento supera la jornada máxima legal de{' '}
+                            <strong>{evaluacionTopeModal.limiteLegal}h</strong> semanales. Margen permitido:{' '}
+                            <strong>{evaluacionTopeModal.margenDisponibleEnSlep}h</strong>.
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-red-200/70 dark:border-red-800/60">
+                    <label className="flex items-center gap-2 font-semibold text-red-800 dark:text-red-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={confirmarExcesoTerritorial}
+                        onChange={(e) => setConfirmarExcesoTerritorial(e.target.checked)}
+                        className="rounded border-red-400 text-red-600 focus:ring-red-500"
+                      />
+                      <span>Confirmo guardar bajo regularización administrativa</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleAjustarAMargenDisponible}
+                      className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] transition-colors cursor-pointer"
+                    >
+                      Ajustar a {evaluacionTopeModal.margenDisponibleEnSlep}h disponibles
+                    </button>
+                  </div>
+                </div>
+              )}
+              {evaluacionTopeModal && evaluacionTopeModal.esMultiEscuela && !evaluacionTopeModal.excedeLimite44h && (
+                <div className="px-3.5 py-2.5 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/60 flex items-center gap-2 text-[11px] text-blue-800 dark:text-blue-200">
+                  <Building2 className="w-4 h-4 shrink-0 text-blue-600 dark:text-blue-400" />
+                  <span>
+                    Asistente compartido en el SLEP:{' '}
+                    <strong>
+                      {evaluacionTopeModal.otrasEscuelas
+                        .map((o) => `${o.nombreColegio} (${o.horasContrato}h)`)
+                        .join(', ')}
+                    </strong>
+                    . Total consolidado: <strong>{evaluacionTopeModal.horasTotalesSlep}h / {evaluacionTopeModal.limiteLegal}h</strong> (margen restante: {evaluacionTopeModal.margenDisponibleEnSlep}h).
+                  </span>
+                </div>
+              )}
+
               {/* Flags operacionales */}
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
                 <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
@@ -1369,7 +1499,8 @@ export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-xs font-bold rounded-xl bg-orange-600 hover:bg-orange-500 text-white shadow-md shadow-orange-500/25"
+                  disabled={Boolean(evaluacionTopeModal?.excedeLimite44h && !confirmarExcesoTerritorial)}
+                  className="px-5 py-2 text-xs font-bold rounded-xl bg-orange-600 hover:bg-orange-500 text-white shadow-md shadow-orange-500/25 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Guardar Funcionario
                 </button>

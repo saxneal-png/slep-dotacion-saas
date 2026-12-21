@@ -37,6 +37,7 @@ export interface ColegiosAsesoradosViewProps {
   onAbrirGestionEstablecimientos?: () => void;
   presenciaPorRbd?: Map<string, PresenciaGlobalUsuario[]>;
   onAbrirMonitorActividad?: () => void;
+  diagnosticosPrecalculados?: DiagnosticoColegioCompleto[];
 }
 
 export const ColegiosAsesoradosView: React.FC<ColegiosAsesoradosViewProps> = ({
@@ -61,7 +62,8 @@ export const ColegiosAsesoradosView: React.FC<ColegiosAsesoradosViewProps> = ({
   onAbrirModuloSige,
   onAbrirGestionEstablecimientos,
   presenciaPorRbd,
-  onAbrirMonitorActividad
+  onAbrirMonitorActividad,
+  diagnosticosPrecalculados
 }) => {
   const { rol, legado: permisos, esSuperUsuario } = usePermisos();
   const session = useMemo(() => AuthService.getSessionActual(), []);
@@ -150,15 +152,65 @@ export const ColegiosAsesoradosView: React.FC<ColegiosAsesoradosViewProps> = ({
 
   const diagnosticosMap = useMemo(() => {
     const map = new Map<string, DiagnosticoColegioCompleto>();
+    if (diagnosticosPrecalculados && diagnosticosPrecalculados.length > 0) {
+      for (const diag of diagnosticosPrecalculados) {
+        if (diag?.establecimiento?.rbd) {
+          map.set(diag.establecimiento.rbd, diag);
+        }
+      }
+      return map;
+    }
+
+    const cursosByRbd = new Map<string, CursoSae[]>();
+    for (const c of todosLosCursos) {
+      if (c.periodo === undefined || c.periodo === periodoActivo) {
+        const list = cursosByRbd.get(c.rbd);
+        if (list) list.push(c);
+        else cursosByRbd.set(c.rbd, [c]);
+      }
+    }
+    const docentesByRbd = new Map<string, Docente[]>();
+    for (const d of todosLosDocentes) {
+      if (d.periodo === undefined || d.periodo === periodoActivo) {
+        const list = docentesByRbd.get(d.rbd);
+        if (list) list.push(d);
+        else docentesByRbd.set(d.rbd, [d]);
+      }
+    }
+    const salasByRbd = new Map<string, any[]>();
+    for (const s of todasLasSalas) {
+      const list = salasByRbd.get(s.rbd);
+      if (list) list.push(s);
+      else salasByRbd.set(s.rbd, [s]);
+    }
+    const asigsByRbd = new Map<string, AsignacionHoraria[]>();
+    for (const a of todasLasAsignaciones) {
+      if (a.periodo === undefined || a.periodo === periodoActivo) {
+        const list = asigsByRbd.get(a.rbd);
+        if (list) list.push(a);
+        else asigsByRbd.set(a.rbd, [a]);
+      }
+    }
+
     for (const est of colegios) {
-      const cList = todosLosCursos.filter(c => c.rbd === est.rbd && (c.periodo === undefined || c.periodo === periodoActivo));
-      const dList = todosLosDocentes.filter(d => d.rbd === est.rbd && (d.periodo === undefined || d.periodo === periodoActivo));
-      const sList = todasLasSalas.filter(s => s.rbd === est.rbd);
-      const aList = todasLasAsignaciones.filter(a => a.rbd === est.rbd && (a.periodo === undefined || a.periodo === periodoActivo));
+      const cList = cursosByRbd.get(est.rbd) || [];
+      const dList = docentesByRbd.get(est.rbd) || [];
+      const sList = salasByRbd.get(est.rbd) || [];
+      const aList = asigsByRbd.get(est.rbd) || [];
       map.set(est.rbd, calcularDiagnosticoColegio(est, sList, cList, dList, aList));
     }
     return map;
-  }, [colegios, todosLosCursos, todosLosDocentes, todasLasSalas, todasLasAsignaciones, periodoActivo]);
+  }, [diagnosticosPrecalculados, colegios, todosLosCursos, todosLosDocentes, todasLasSalas, todasLasAsignaciones, periodoActivo]);
+
+  const conteoDocentesPorRbd = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const d of todosLosDocentes) {
+      if (d.periodo === undefined || d.periodo === periodoActivo) {
+        map.set(d.rbd, (map.get(d.rbd) || 0) + 1);
+      }
+    }
+    return map;
+  }, [todosLosDocentes, periodoActivo]);
 
   const comunasDisponibles = useMemo(() => {
     const set = new Set<string>();
@@ -775,7 +827,7 @@ export const ColegiosAsesoradosView: React.FC<ColegiosAsesoradosViewProps> = ({
                   const bal = diag?.balanzaGeneral.superavitDeficitLectivo || 0;
                   const mat = diag?.balanzaGeneral.totalMatriculaProyectada || 0;
                   const cursosCnt = diag?.balanzaGeneral.totalCursos || 0;
-                  const docsCnt = todosLosDocentes.filter(d => d.rbd === est.rbd && (d.periodo === undefined || d.periodo === periodoActivo)).length;
+                  const docsCnt = conteoDocentesPorRbd.get(est.rbd) || 0;
                   const alertasCnt =
                     (diag?.balanzaGeneral.sobreasignacionesAlertas?.length || 0) +
                     (diag?.balanzaGeneral.alertasInfraestructura?.length || 0) +
@@ -978,7 +1030,7 @@ export const ColegiosAsesoradosView: React.FC<ColegiosAsesoradosViewProps> = ({
             const bal = diag?.balanzaGeneral.superavitDeficitLectivo || 0;
             const mat = diag?.balanzaGeneral.totalMatriculaProyectada || 0;
             const cursosCnt = diag?.balanzaGeneral.totalCursos || 0;
-            const docsCnt = todosLosDocentes.filter(d => d.rbd === est.rbd && (d.periodo === undefined || d.periodo === periodoActivo)).length;
+            const docsCnt = conteoDocentesPorRbd.get(est.rbd) || 0;
             const alertasCnt =
               (diag?.balanzaGeneral.sobreasignacionesAlertas?.length || 0) +
               (diag?.balanzaGeneral.alertasInfraestructura?.length || 0) +

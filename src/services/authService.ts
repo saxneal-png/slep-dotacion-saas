@@ -141,9 +141,9 @@ export const USUARIOS_SEMILLA_BASE: Array<Omit<UsuarioSistema, 'passwordHash' | 
 const SUPER_USUARIO_EMAIL = 'saxneal@gmail.com';
 
 const SUPABASE_USER_PUBLIC_COLUMNS =
-  'id, username, email, nombre_completo, role, roles_adicionales_json, cargo, rbd_asignado, cartera_rbds_json, asesores_supervisados_json, comunas_permitidas_json, gemini_api_key, activo, debe_cambiar_password, ultimo_acceso';
+  'id, username, email, nombre_completo, role, roles_adicionales_json, cargo, rbd_asignado, cartera_rbds_json, asesores_supervisados_json, comunas_permitidas_json, activo, debe_cambiar_password, ultimo_acceso';
 const SUPABASE_USER_PUBLIC_COLUMNS_LEGACY =
-  'id, username, email, nombre_completo, role, cargo, rbd_asignado, cartera_rbds_json, asesores_supervisados_json, comunas_permitidas_json, gemini_api_key, activo, debe_cambiar_password, ultimo_acceso';
+  'id, username, email, nombre_completo, role, cargo, rbd_asignado, cartera_rbds_json, asesores_supervisados_json, comunas_permitidas_json, activo, debe_cambiar_password, ultimo_acceso';
 
 function isNetworkAuthError(err: any): boolean {
   const msg = String(err?.message || err || '').toLowerCase();
@@ -1007,7 +1007,10 @@ export class AuthService {
       }
     }
 
-    localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(usuarios));
+    localStorage.setItem(
+      STORAGE_USERS_KEY,
+      JSON.stringify(sanitizarUsuariosParaLocalStorage(usuarios, this.getSessionActual()?.usuario.id))
+    );
     await Promise.all([
       guardarUsuarioDb(usuario, false, passwordPlain),
       ...otrosAsesoresModificados.map(otroMod => guardarUsuarioDb(otroMod))
@@ -1039,7 +1042,10 @@ export class AuthService {
 
     u.activo = nuevoEstado;
     usuarios[idx] = u;
-    localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(usuarios));
+    localStorage.setItem(
+      STORAGE_USERS_KEY,
+      JSON.stringify(sanitizarUsuariosParaLocalStorage(usuarios, this.getSessionActual()?.usuario.id))
+    );
     await guardarUsuarioDb(u);
 
     return u;
@@ -1068,7 +1074,10 @@ export class AuthService {
       }
       return u;
     });
-    localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(usuarios));
+    localStorage.setItem(
+      STORAGE_USERS_KEY,
+      JSON.stringify(sanitizarUsuariosParaLocalStorage(usuarios, this.getSessionActual()?.usuario.id))
+    );
     await eliminarUsuarioDb(userId);
     for (const coord of coordinadoresModificados) {
       await guardarUsuarioDb(coord);
@@ -1483,7 +1492,10 @@ export class AuthService {
       fechaActivacion: new Date().toISOString()
     };
     localStorage.setItem(STORAGE_PAUSA_KEY, JSON.stringify(estadoPausa));
-    localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(usuariosActualizados));
+    localStorage.setItem(
+      STORAGE_USERS_KEY,
+      JSON.stringify(sanitizarUsuariosParaLocalStorage(usuariosActualizados, this.getSessionActual()?.usuario.id))
+    );
 
     // Persistir en SQLite WASM y Supabase (UPDATE directo del campo activo + estado global en configuracion_general)
     if (modificados.length > 0) {
@@ -1551,7 +1563,10 @@ export class AuthService {
       localStorage.setItem(STORAGE_PAUSA_KEY, JSON.stringify(nuevoEstadoPausa));
     }
 
-    localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(usuariosActualizados));
+    localStorage.setItem(
+      STORAGE_USERS_KEY,
+      JSON.stringify(sanitizarUsuariosParaLocalStorage(usuariosActualizados, this.getSessionActual()?.usuario.id))
+    );
 
     if (modificados.length > 0) {
       await actualizarEstadoUsuariosMasivoDb(modificados.map(m => m.id), true);
@@ -1666,7 +1681,10 @@ export class AuthService {
         const locales = this.getUsuariosLocal();
         if (locales.length > 0) {
           const actualizados = locales.map(u => (u.id === session.usuario.id ? { ...u, activo: false } : u));
-          localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(actualizados));
+          localStorage.setItem(
+            STORAGE_USERS_KEY,
+            JSON.stringify(sanitizarUsuariosParaLocalStorage(actualizados, this.getSessionActual()?.usuario.id))
+          );
         }
         return {
           valida: false,

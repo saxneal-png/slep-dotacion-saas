@@ -20,6 +20,13 @@ import {
 } from '../database/db';
 import { isSupabaseEnabled, supabase } from './supabaseClient';
 import { esRolValidadorGdp, guardarSolicitudMovilidad } from './movilidadTerritorialService';
+import {
+  evaluarTopeTerritorialAsistente,
+  evaluarTopeTerritorialDocente,
+  normalizarFuentesFinanciamientoAsistente,
+  normalizarFuentesFinanciamientoDocente
+} from './auditoriaDocenteService';
+import { esRunValidoParaDedup } from '../utils/rutUtils';
 
 function generarIdSolicitudDotacion(): string {
   return `smd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -875,6 +882,42 @@ export async function sancionarSolicitudDotacion(params: {
         }
       } else {
         docActualizado.horasContrato = horasFinales;
+        const normDoc = normalizarFuentesFinanciamientoDocente(
+          horasFinales,
+          docActualizado.calidadJuridica,
+          docActualizado.horasSubvencionGeneralTitular ?? 0,
+          docActualizado.horasSubvencionGeneralContrata ?? 0,
+          docActualizado.horasSepTitular ?? 0,
+          docActualizado.horasSepContrata ?? 0,
+          docActualizado.horasPieTitular ?? 0,
+          docActualizado.horasPieContrata ?? 0
+        );
+        docActualizado.horasSubvencionGeneralTitular = normDoc.subvGenTitular;
+        docActualizado.horasSubvencionGeneralContrata = normDoc.subvGenContrata;
+        docActualizado.horasSepTitular = normDoc.sepTitular;
+        docActualizado.horasSepContrata = normDoc.sepContrata;
+        docActualizado.horasPieTitular = normDoc.pieTitular;
+        docActualizado.horasPieContrata = normDoc.pieContrata;
+
+        if (horasFinales > sol.horasVigentes && esRunValidoParaDedup(docActualizado.run)) {
+          try {
+            const todosDocentes = await listarTodosLosDocentesTerritorio(sol.periodo);
+            const evalTope = evaluarTopeTerritorialDocente({
+              run: docActualizado.run,
+              rbdActual: sol.rbd,
+              horasContratoActual: horasFinales,
+              todosLosDocentes: todosDocentes
+            });
+            if (evalTope.excedeLimite44h) {
+              console.warn(
+                `[GDP Tope Territorial Docente] ${docActualizado.nombres} ${docActualizado.apellidos} (${docActualizado.run}) suma ${evalTope.horasTotalesSlep}h en el SLEP (exceso +${evalTope.excesoHoras}h sobre ${evalTope.limiteLegal}h).`
+              );
+            }
+          } catch {
+            // No interrumpir la sanción si falla la consulta territorial
+          }
+        }
+
         if (sol.tipoMovimiento !== 'ACOGIMIENTO_ART_69') {
           docActualizado.horasVigentesAnterior = horasFinales;
         }
@@ -916,6 +959,45 @@ export async function sancionarSolicitudDotacion(params: {
         }
       } else {
         astActualizado.horasContrato = horasFinales;
+        const normAst = normalizarFuentesFinanciamientoAsistente(
+          horasFinales,
+          astActualizado.horasSubvencionGeneralIndefinido,
+          astActualizado.horasSubvencionGeneralPlazoFijo,
+          astActualizado.horasSepIndefinido,
+          astActualizado.horasSepPlazoFijo,
+          astActualizado.horasPieIndefinido,
+          astActualizado.horasPiePlazoFijo,
+          astActualizado.horasHonorarios,
+          astActualizado.horasProRetencion || 0
+        );
+        astActualizado.horasSubvencionGeneralIndefinido = normAst.subvGenIndefinido;
+        astActualizado.horasSubvencionGeneralPlazoFijo = normAst.subvGenPlazoFijo;
+        astActualizado.horasSepIndefinido = normAst.sepIndefinido;
+        astActualizado.horasSepPlazoFijo = normAst.sepPlazoFijo;
+        astActualizado.horasPieIndefinido = normAst.pieIndefinido;
+        astActualizado.horasPiePlazoFijo = normAst.piePlazoFijo;
+        astActualizado.horasHonorarios = normAst.honorarios;
+        astActualizado.horasProRetencion = normAst.proRetencion;
+
+        if (horasFinales > sol.horasVigentes && esRunValidoParaDedup(astActualizado.run)) {
+          try {
+            const todosAsistentes = await listarTodosLosAsistentesTerritorio(sol.periodo);
+            const evalTope = evaluarTopeTerritorialAsistente({
+              run: astActualizado.run,
+              rbdActual: sol.rbd,
+              horasContratoActual: horasFinales,
+              todosLosAsistentes: todosAsistentes
+            });
+            if (evalTope.excedeLimite44h) {
+              console.warn(
+                `[GDP Tope Territorial Asistente] ${astActualizado.nombres} ${astActualizado.apellidos} (${astActualizado.run}) suma ${evalTope.horasTotalesSlep}h en el SLEP (exceso +${evalTope.excesoHoras}h sobre ${evalTope.limiteLegal}h).`
+              );
+            }
+          } catch {
+            // No interrumpir la sanción si falla la consulta territorial
+          }
+        }
+
         astActualizado.horasVigentesAnterior = horasFinales;
         if (sol.tipoMovimiento === 'NO_CONTINUIDAD') {
           astActualizado.situacionFinalGdp = 'No Continuidad';
@@ -1062,6 +1144,41 @@ export async function actualizarSolicitudMovimientoEscuela(params: {
       };
       if (sol.tipoMovimiento === 'AUMENTO_HORAS' || sol.tipoMovimiento === 'DISMINUCION_HORAS') {
         docEditado.horasContrato = horasNuevas;
+        const normDoc = normalizarFuentesFinanciamientoDocente(
+          horasNuevas,
+          docEditado.calidadJuridica,
+          docEditado.horasSubvencionGeneralTitular ?? 0,
+          docEditado.horasSubvencionGeneralContrata ?? 0,
+          docEditado.horasSepTitular ?? 0,
+          docEditado.horasSepContrata ?? 0,
+          docEditado.horasPieTitular ?? 0,
+          docEditado.horasPieContrata ?? 0
+        );
+        docEditado.horasSubvencionGeneralTitular = normDoc.subvGenTitular;
+        docEditado.horasSubvencionGeneralContrata = normDoc.subvGenContrata;
+        docEditado.horasSepTitular = normDoc.sepTitular;
+        docEditado.horasSepContrata = normDoc.sepContrata;
+        docEditado.horasPieTitular = normDoc.pieTitular;
+        docEditado.horasPieContrata = normDoc.pieContrata;
+
+        if (horasNuevas > sol.horasVigentes && esRunValidoParaDedup(docEditado.run)) {
+          try {
+            const todosDocentes = await listarTodosLosDocentesTerritorio(sol.periodo);
+            const evalTope = evaluarTopeTerritorialDocente({
+              run: docEditado.run,
+              rbdActual: sol.rbd,
+              horasContratoActual: horasNuevas,
+              todosLosDocentes: todosDocentes
+            });
+            if (evalTope.excedeLimite44h) {
+              console.warn(
+                `[GDP Tope Territorial Docente] ${docEditado.nombres} ${docEditado.apellidos} (${docEditado.run}) suma ${evalTope.horasTotalesSlep}h en el SLEP (exceso +${evalTope.excesoHoras}h sobre ${evalTope.limiteLegal}h).`
+              );
+            }
+          } catch {
+            // No interrumpir la edición si falla la consulta territorial
+          }
+        }
       }
       if (sol.tipoMovimiento === 'AUTORIZACION_DOCENTE_DTO_352' && actualizada.cargoOAsignatura) {
         docEditado.habilitacionSeremiAsignatura = actualizada.cargoOAsignatura;
@@ -1079,6 +1196,44 @@ export async function actualizarSolicitudMovimientoEscuela(params: {
       };
       if (sol.tipoMovimiento === 'AUMENTO_HORAS' || sol.tipoMovimiento === 'DISMINUCION_HORAS') {
         astEditado.horasContrato = horasNuevas;
+        const normAst = normalizarFuentesFinanciamientoAsistente(
+          horasNuevas,
+          astEditado.horasSubvencionGeneralIndefinido,
+          astEditado.horasSubvencionGeneralPlazoFijo,
+          astEditado.horasSepIndefinido,
+          astEditado.horasSepPlazoFijo,
+          astEditado.horasPieIndefinido,
+          astEditado.horasPiePlazoFijo,
+          astEditado.horasHonorarios,
+          astEditado.horasProRetencion || 0
+        );
+        astEditado.horasSubvencionGeneralIndefinido = normAst.subvGenIndefinido;
+        astEditado.horasSubvencionGeneralPlazoFijo = normAst.subvGenPlazoFijo;
+        astEditado.horasSepIndefinido = normAst.sepIndefinido;
+        astEditado.horasSepPlazoFijo = normAst.sepPlazoFijo;
+        astEditado.horasPieIndefinido = normAst.pieIndefinido;
+        astEditado.horasPiePlazoFijo = normAst.piePlazoFijo;
+        astEditado.horasHonorarios = normAst.honorarios;
+        astEditado.horasProRetencion = normAst.proRetencion;
+
+        if (horasNuevas > sol.horasVigentes && esRunValidoParaDedup(astEditado.run)) {
+          try {
+            const todosAsistentes = await listarTodosLosAsistentesTerritorio(sol.periodo);
+            const evalTope = evaluarTopeTerritorialAsistente({
+              run: astEditado.run,
+              rbdActual: sol.rbd,
+              horasContratoActual: horasNuevas,
+              todosLosAsistentes: todosAsistentes
+            });
+            if (evalTope.excedeLimite44h) {
+              console.warn(
+                `[GDP Tope Territorial Asistente] ${astEditado.nombres} ${astEditado.apellidos} (${astEditado.run}) suma ${evalTope.horasTotalesSlep}h en el SLEP (exceso +${evalTope.excesoHoras}h sobre ${evalTope.limiteLegal}h).`
+              );
+            }
+          } catch {
+            // No interrumpir la edición si falla la consulta territorial
+          }
+        }
       }
       await guardarAsistente(astEditado);
     }

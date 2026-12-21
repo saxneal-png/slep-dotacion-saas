@@ -19,7 +19,8 @@ import {
 } from '@slep/mineduc-engine';
 import {
   esExentoImprocedenciaPieEspecial,
-  calcularMinutosLectivosEducadoraAsig
+  calcularMinutosLectivosEducadoraAsig,
+  normalizarFuentesFinanciamientoDocente
 } from './auditoriaDocenteService';
 import {
   Establecimiento,
@@ -37,7 +38,7 @@ import {
   AsistenteConsolidadoTerritorial,
   ContratoAsistenteColegio
 } from '../types';
-import { normalizarRut } from '../utils/rutUtils';
+import { normalizarRut, esRunValidoParaDedup } from '../utils/rutUtils';
 import {
   resolverPlanCurso,
   esAsignacionLibreDisposicionJec,
@@ -877,7 +878,8 @@ export function calcularDiagnosticoColegio(
 export function consolidarCarteraTerritorial(
   establecimientos: Establecimiento[],
   docentes: Docente[],
-  diagnosticos: DiagnosticoColegioCompleto[]
+  diagnosticos: DiagnosticoColegioCompleto[],
+  asistentes: AsistenteEducacion[] = []
 ): {
   inconsistencias: InconsistenciaTerritorial[];
   docentesCompartidos: DocenteCompartidoTerritorial[];
@@ -906,6 +908,7 @@ export function consolidarCarteraTerritorial(
   // 1. Auditoría Territorial: Multicontratos Legales vs. Infracción por Sobrecarga (>44h)
   const docentesPorRun: { [run: string]: Docente[] } = {};
   for (const d of docentesEfectivos) {
+    if (d.esVacanteNn) continue;
     const runLimpio = normalizarRut(d.run);
     if (!runLimpio) continue;
     if (!docentesPorRun[runLimpio]) {
@@ -961,6 +964,52 @@ export function consolidarCarteraTerritorial(
 
   // Ordenar docentes compartidos por total de horas descendente
   docentesCompartidos.sort((a, b) => b.horasTotalesSumadas - a.horasTotalesSumadas);
+
+  // 1b. Auditoría Territorial de Asistentes de la Educación (>44h multi-escuela)
+  if (asistentes.length > 0) {
+    const esNoContinuidad = (propuestaGdp?: string): boolean => {
+      if (!propuestaGdp) return false;
+      const norm = propuestaGdp
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+      return norm === 'no continuidad' || norm.includes('no continuidad');
+    };
+    const asistentesPorRun: { [run: string]: AsistenteEducacion[] } = {};
+    for (const a of asistentes) {
+      const esCondicional = Boolean((a as { vacanteCondicional?: boolean }).vacanteCondicional);
+      if (a.esVacanteNn || esCondicional || esNoContinuidad(a.propuestaGdp)) continue;
+      if (!esRunValidoParaDedup(a.run)) continue;
+      const runLimpio = normalizarRut(a.run);
+      if (!runLimpio) continue;
+      if (!asistentesPorRun[runLimpio]) {
+        asistentesPorRun[runLimpio] = [];
+      }
+      asistentesPorRun[runLimpio].push(a);
+    }
+
+    for (const [, list] of Object.entries(asistentesPorRun)) {
+      if (list.length > 1) {
+        const horasTotales = list.reduce((sum, ast) => sum + (Number(ast.horasContrato) || 0), 0);
+        if (horasTotales > 44) {
+          const nombresColegios = list.map(ast => {
+            const est = estMap.get(ast.rbd);
+            return est ? `${est.nombre} (${ast.horasContrato}h)` : `RBD ${ast.rbd} (${ast.horasContrato}h)`;
+          });
+          inconsistencias.push({
+            tipo: 'EXCESO_JORNADA_GLOBAL',
+            severidad: 'CRITICA',
+            run: list[0].run,
+            docenteNombre: `${list[0].nombres} ${list[0].apellidos}`.trim() + ' (Asistente de la Educación)',
+            colegiosInvolucrados: nombresColegios,
+            horasTotalesSumadas: horasTotales,
+            descripcion: `Infracción Territorial (Asistente de la Educación): El funcionario suma ${horasTotales} hrs semanales entre múltiples escuelas (Límite legal de 44 hrs). Exceso de +${horasTotales - 44} hrs.`
+          });
+        }
+      }
+    }
+  }
 
   // 2. Resumen Agregado por Comuna (Bulnes, Chillán Viejo, Yungay, etc.)
   const resumenPorComuna: {
@@ -1085,6 +1134,7 @@ export function obtenerDocentesConsolidadosTerritorio(
   // Agrupar por RUN
   const porRun: { [run: string]: Docente[] } = {};
   for (const d of docentesEfectivos) {
+    if (d.esVacanteNn) continue;
     const cleanRun = normalizarRut(d.run);
     if (!cleanRun) continue;
     if (!porRun[cleanRun]) {
@@ -1145,22 +1195,23 @@ export function obtenerDocentesConsolidadosTerritorio(
         a => a.docenteId === doc.id && (a.esTallerSep || a.tipoApoyo === 'TALLER_SEP') && !asigsCoDocencia.includes(a)
       );
 
-      // Fuentes de financiamiento
-      let subTit = Number(doc.horasSubvencionGeneralTitular || 0);
-      let subCon = Number(doc.horasSubvencionGeneralContrata || 0);
-      let sepTit = Number(doc.horasSepTitular || 0);
-      let sepCon = Number(doc.horasSepContrata || 0);
-      let pieTit = Number(doc.horasPieTitular || 0);
-      let pieCon = Number(doc.horasPieContrata || 0);
-
-      const sumaF = subTit + subCon + sepTit + sepCon + pieTit + pieCon;
-      if (sumaF === 0 && doc.horasContrato > 0) {
-        if (doc.calidadJuridica === 'TITULAR') {
-          subTit = doc.horasContrato;
-        } else {
-          subCon = doc.horasContrato;
-        }
-      }
+      // Fuentes de financiamiento normalizadas
+      const normFuentes = normalizarFuentesFinanciamientoDocente(
+        doc.horasContrato,
+        doc.calidadJuridica,
+        Number(doc.horasSubvencionGeneralTitular || 0),
+        Number(doc.horasSubvencionGeneralContrata || 0),
+        Number(doc.horasSepTitular || 0),
+        Number(doc.horasSepContrata || 0),
+        Number(doc.horasPieTitular || 0),
+        Number(doc.horasPieContrata || 0)
+      );
+      const subTit = normFuentes.subvGenTitular;
+      const subCon = normFuentes.subvGenContrata;
+      const sepTit = normFuentes.sepTitular;
+      const sepCon = normFuentes.sepContrata;
+      const pieTit = normFuentes.pieTitular;
+      const pieCon = normFuentes.pieContrata;
 
       const subTotalDoc = subTit + subCon;
       const contratoSepDoc = sepTit + sepCon;

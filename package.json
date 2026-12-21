@@ -25,14 +25,12 @@
   "dependencies": {
     "@slep/mineduc-engine": "*",
     "@supabase/supabase-js": "^2.118.0",
-    "clsx": "^2.1.1",
     "exceljs": "^4.4.0",
     "file-saver": "^2.0.5",
     "lucide-react": "^1.16.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "sql.js": "^1.12.0",
-    "tailwind-merge": "^2.5.5",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
@@ -49,7 +47,6 @@
     "tailwindcss": "^3.4.16",
     "typescript": "^5.7.2",
     "vite": "^6.0.3",
-    "vite-plugin-electron": "^0.29.0",
     "vitest": "^2.1.8"
   },
   "build": {

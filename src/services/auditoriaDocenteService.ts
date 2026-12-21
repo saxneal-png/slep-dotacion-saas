@@ -1,4 +1,5 @@
 import { Docente, AsignacionHoraria, CursoSae, Establecimiento } from '../types';
+import type { AsistenteEducacion } from '../types/asistentesTypes';
 import { normalizarRut, esRunValidoParaDedup } from '../utils/rutUtils';
 import {
   calcularAuditoriaDocenteMultitramo,
@@ -246,7 +247,7 @@ export function normalizarFuentesFinanciamientoDocente(
 
 /**
  * Normaliza las horas por fuente de financiamiento de un Asistente de la Educación
- * para asegurar Subv. General + SEP + PIE + Honorarios === horasContrato.
+ * para asegurar Subv. General + SEP + PIE + Honorarios + Pro-Retención === horasContrato.
  */
 export function normalizarFuentesFinanciamientoAsistente(
   horasContrato: number,
@@ -256,7 +257,8 @@ export function normalizarFuentesFinanciamientoAsistente(
   spPla: number,
   pInd: number,
   pPla: number,
-  hon: number = 0
+  hon: number = 0,
+  proRetencion: number = 0
 ): {
   subvGenIndefinido: number;
   subvGenPlazoFijo: number;
@@ -265,6 +267,7 @@ export function normalizarFuentesFinanciamientoAsistente(
   pieIndefinido: number;
   piePlazoFijo: number;
   honorarios: number;
+  proRetencion: number;
 } {
   const contrato = Math.max(0, Number(horasContrato) || 0);
   if (contrato <= 0) {
@@ -275,7 +278,8 @@ export function normalizarFuentesFinanciamientoAsistente(
       sepPlazoFijo: 0,
       pieIndefinido: 0,
       piePlazoFijo: 0,
-      honorarios: 0
+      honorarios: 0,
+      proRetencion: 0
     };
   }
 
@@ -286,8 +290,9 @@ export function normalizarFuentesFinanciamientoAsistente(
   let outPInd = Math.max(0, Number(pInd) || 0);
   let outPPla = Math.max(0, Number(pPla) || 0);
   let outHon = Math.max(0, Number(hon) || 0);
+  let outProRet = Math.max(0, Number(proRetencion) || 0);
 
-  const suma = outSInd + outSPla + outSpInd + outSpPla + outPInd + outPPla + outHon;
+  const suma = outSInd + outSPla + outSpInd + outSpPla + outPInd + outPPla + outHon + outProRet;
   if (suma === 0) {
     return {
       subvGenIndefinido: 0,
@@ -296,7 +301,8 @@ export function normalizarFuentesFinanciamientoAsistente(
       sepPlazoFijo: 0,
       pieIndefinido: 0,
       piePlazoFijo: 0,
-      honorarios: 0
+      honorarios: 0,
+      proRetencion: 0
     };
   }
 
@@ -308,7 +314,8 @@ export function normalizarFuentesFinanciamientoAsistente(
       sepPlazoFijo: outSpPla,
       pieIndefinido: outPInd,
       piePlazoFijo: outPPla,
-      honorarios: outHon
+      honorarios: outHon,
+      proRetencion: outProRet
     };
   }
 
@@ -321,7 +328,10 @@ export function normalizarFuentesFinanciamientoAsistente(
   const remAfterSep = Math.max(0, remAfterPie - (outSpInd + outSpPla));
 
   outHon = Math.min(remAfterSep, outHon);
-  const remSg = Math.max(0, Number((remAfterSep - outHon).toFixed(2)));
+  const remAfterHon = Math.max(0, remAfterSep - outHon);
+
+  outProRet = Math.min(remAfterHon, outProRet);
+  const remSg = Math.max(0, Number((remAfterHon - outProRet).toFixed(2)));
 
   if (outSInd > 0 && outSPla > 0) {
     outSInd = Math.min(remSg, outSInd);
@@ -341,7 +351,8 @@ export function normalizarFuentesFinanciamientoAsistente(
     sepPlazoFijo: outSpPla,
     pieIndefinido: outPInd,
     piePlazoFijo: outPPla,
-    honorarios: outHon
+    honorarios: outHon,
+    proRetencion: outProRet
   };
 }
 
@@ -438,7 +449,8 @@ export interface DesgloseHorasFueraAulaDocente {
 export function calcularHorasFueraAulaDocente(
   doc: Docente,
   asignacionesDocente: AsignacionHoraria[],
-  porcentajePrioritariosColegio: number = 0
+  porcentajePrioritariosColegio: number = 0,
+  regimenProporcionEstablecimiento?: '65_35' | '60_40'
 ): DesgloseHorasFueraAulaDocente {
   const isSepFin = (f: any) => Boolean(f && (f.tipo === 'SEP' || f.financiamiento === 'SEP' || /sep/i.test(f.nombre || '') || /sep/i.test(f.tipo || '')));
   const isPieFin = (f: any) => Boolean(f && (f.tipo === 'PIE' || f.financiamiento === 'PIE' || /pie/i.test(f.nombre || '') || /pie/i.test(f.tipo || '')));
@@ -571,7 +583,8 @@ export function calcularHorasFueraAulaDocente(
   const cronApoyoPie = Number((cronTrabajoColab + cronCoDocenciaPie).toFixed(2));
   const cronSepTotal = Number((cronCoDocenciaSep + cronTallerSep).toFixed(2));
 
-  const regimenTabla: '60_40' | '65_35' = porcentajePrioritariosColegio >= 80 ? '60_40' : '65_35';
+  const regimenTabla: '60_40' | '65_35' =
+    regimenProporcionEstablecimiento || (porcentajePrioritariosColegio >= 80 ? '60_40' : '65_35');
 
   const asigsTallerSepLectivos = hTallerSepDoc > 0 ? [] : asigsTallerSep;
   const asigsCandidatasAula = [
@@ -648,7 +661,8 @@ export function auditarCargaDocenteIntegral(
   docenteAsigs: AsignacionHoraria[],
   coDocenteAsigs: AsignacionHoraria[],
   cursosMap: Map<string, CursoSae>,
-  porcentajePrioritariosColegio: number
+  porcentajePrioritariosColegio: number,
+  regimenProporcionEstablecimiento?: '65_35' | '60_40'
 ): AuditoriaIntegralDocenteResult {
   const hContrato = Number(doc.horasContrato) || 0;
   const calJur = (doc.calidadJuridica || '').toUpperCase();
@@ -841,7 +855,8 @@ export function auditarCargaDocenteIntegral(
   const cronApoyoPie = Number((cronTrabajoColab + cronCoDocenciaPie).toFixed(2));
   const cronSepTotal = Number((cronCoDocenciaSep + cronTallerSep).toFixed(2));
 
-  const regimenTabla: '60_40' | '65_35' = porcentajePrioritariosColegio >= 80 ? '60_40' : '65_35';
+  const regimenTabla: '60_40' | '65_35' =
+    regimenProporcionEstablecimiento || (porcentajePrioritariosColegio >= 80 ? '60_40' : '65_35');
 
   const asigsTallerSepLectivos = hTallerSepDoc > 0 ? [] : asigsTallerSep;
   const asigsCandidatasAula = [
@@ -901,6 +916,9 @@ export function auditarCargaDocenteIntegral(
     if (c?.regimenProporcion) return c.regimenProporcion === '60_40';
     if (isEducadoraParvuloDoc && (esParv || !c)) {
       return regimenParvularioPredominante === '60_40';
+    }
+    if (regimenProporcionEstablecimiento) {
+      return regimenProporcionEstablecimiento === '60_40';
     }
     if (c) {
       if (esParv && !isEducadoraParvuloDoc) {
@@ -1056,13 +1074,13 @@ export function auditarCargaDocenteIntegral(
   const pedSep65 = asigsSepAula
     .filter(a => {
       const c = cursosMap.get(a.cursoId);
-      return c ? c.regimenProporcion !== '60_40' : porcentajePrioritariosColegio < 80;
+      return c ? c.regimenProporcion !== '60_40' : regimenTabla !== '60_40';
     })
     .reduce((s, a) => s + (a.horasPedagogicasAula || 0), 0);
   const pedSep60 = asigsSepAula
     .filter(a => {
       const c = cursosMap.get(a.cursoId);
-      return c ? c.regimenProporcion === '60_40' : porcentajePrioritariosColegio >= 80;
+      return c ? c.regimenProporcion === '60_40' : regimenTabla === '60_40';
     })
     .reduce((s, a) => s + (a.horasPedagogicasAula || 0), 0);
 
@@ -1132,6 +1150,16 @@ export function auditarCargaDocenteIntegral(
   };
 }
 
+function esPropuestaNoContinuidad(propuestaGdp?: string): boolean {
+  if (!propuestaGdp) return false;
+  const norm = propuestaGdp
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+  return norm === 'no continuidad' || norm.includes('no continuidad');
+}
+
 export interface DetalleOtroContratoSlep {
   rbd: string;
   nombreColegio: string;
@@ -1166,6 +1194,7 @@ export function evaluarTopeTerritorialDocente(params: {
   todasLasAsignaciones?: AsignacionHoraria[];
   todosLosCursos?: CursoSae[];
   limiteLegal?: number;
+  excluirNoContinuidad?: boolean;
 }): EvaluacionTopeTerritorialDocente {
   const {
     run,
@@ -1175,7 +1204,8 @@ export function evaluarTopeTerritorialDocente(params: {
     todosLosColegios = [],
     todasLasAsignaciones,
     todosLosCursos = [],
-    limiteLegal = 44
+    limiteLegal = 44,
+    excluirNoContinuidad = true
   } = params;
 
   const hActual = Number(horasContratoActual) || 0;
@@ -1201,7 +1231,8 @@ export function evaluarTopeTerritorialDocente(params: {
 
   const otrosPorRbd = new Map<string, Docente[]>();
   for (const d of todosLosDocentes) {
-    if (d.esVacanteNn || d.rbd === rbdActual) continue;
+    if (d.esVacanteNn || d.vacanteCondicional === true || d.rbd === rbdActual) continue;
+    if (excluirNoContinuidad && esPropuestaNoContinuidad(d.propuestaGdp)) continue;
     if (normalizarRut(d.run) !== runNorm) continue;
     const arr = otrosPorRbd.get(d.rbd) || [];
     arr.push(d);
@@ -1232,7 +1263,8 @@ export function evaluarTopeTerritorialDocente(params: {
             asigsPropias,
             asigsCoDoc,
             cursosMap || new Map<string, CursoSae>(),
-            est?.porcentajePrioritarios || 0
+            est?.porcentajePrioritarios || 0,
+            est?.regimenProporcion
           );
           if (audit.estaSobreasignado) {
             esSobreasignadoLocal = true;
@@ -1266,5 +1298,110 @@ export function evaluarTopeTerritorialDocente(params: {
     margenDisponibleEnSlep,
     otrasEscuelas,
     tieneSobreasignacionEnOtraEscuela
+  };
+}
+
+export interface DetalleOtroContratoAsistenteSlep {
+  rbd: string;
+  nombreColegio: string;
+  horasContrato: number;
+}
+
+export interface EvaluacionTopeTerritorialAsistente {
+  runNormalizado: string;
+  esMultiEscuela: boolean;
+  horasOtrasEscuelas: number;
+  horasContratoActual: number;
+  horasTotalesSlep: number;
+  limiteLegal: number;
+  excesoHoras: number;
+  excedeLimite44h: boolean;
+  margenDisponibleEnSlep: number;
+  otrasEscuelas: DetalleOtroContratoAsistenteSlep[];
+}
+
+/**
+ * Evalúa si un Asistente de la Educación (identificado por RUN válido) excede el tope legal
+ * de 44 horas semanales con el mismo sostenedor (SLEP) al sumar sus contratos en otros establecimientos.
+ */
+export function evaluarTopeTerritorialAsistente(params: {
+  run: string;
+  rbdActual: string;
+  horasContratoActual: number;
+  todosLosAsistentes: AsistenteEducacion[];
+  todosLosColegios?: Establecimiento[];
+  limiteLegal?: number;
+  excluirNoContinuidad?: boolean;
+}): EvaluacionTopeTerritorialAsistente {
+  const {
+    run,
+    rbdActual,
+    horasContratoActual,
+    todosLosAsistentes,
+    todosLosColegios = [],
+    limiteLegal = 44,
+    excluirNoContinuidad = true
+  } = params;
+
+  const hActual = Number(horasContratoActual) || 0;
+  if (!esRunValidoParaDedup(run)) {
+    return {
+      runNormalizado: '',
+      esMultiEscuela: false,
+      horasOtrasEscuelas: 0,
+      horasContratoActual: hActual,
+      horasTotalesSlep: hActual,
+      limiteLegal,
+      excesoHoras: Math.max(0, hActual - limiteLegal),
+      excedeLimite44h: hActual > limiteLegal,
+      margenDisponibleEnSlep: limiteLegal,
+      otrasEscuelas: []
+    };
+  }
+
+  const runNorm = normalizarRut(run);
+  const estMap = new Map<string, Establecimiento>(todosLosColegios.map(e => [e.rbd, e]));
+
+  const otrosPorRbd = new Map<string, AsistenteEducacion[]>();
+  for (const a of todosLosAsistentes) {
+    const esCondicional = Boolean((a as { vacanteCondicional?: boolean }).vacanteCondicional);
+    if (a.esVacanteNn || esCondicional || a.rbd === rbdActual) continue;
+    if (excluirNoContinuidad && esPropuestaNoContinuidad(a.propuestaGdp)) continue;
+    if (normalizarRut(a.run) !== runNorm) continue;
+    const arr = otrosPorRbd.get(a.rbd) || [];
+    arr.push(a);
+    otrosPorRbd.set(a.rbd, arr);
+  }
+
+  const otrasEscuelas: DetalleOtroContratoAsistenteSlep[] = [];
+  let horasOtrasEscuelas = 0;
+
+  for (const [rbdOtro, asistsOtro] of otrosPorRbd.entries()) {
+    const est = estMap.get(rbdOtro);
+    const horasOtro = asistsOtro.reduce((s, a) => s + (Number(a.horasContrato) || 0), 0);
+    horasOtrasEscuelas += horasOtro;
+
+    otrasEscuelas.push({
+      rbd: rbdOtro,
+      nombreColegio: est ? est.nombre : `RBD ${rbdOtro}`,
+      horasContrato: horasOtro
+    });
+  }
+
+  const horasTotalesSlep = Number((hActual + horasOtrasEscuelas).toFixed(2));
+  const excesoHoras = Math.max(0, Number((horasTotalesSlep - limiteLegal).toFixed(2)));
+  const margenDisponibleEnSlep = Math.max(0, Number((limiteLegal - horasOtrasEscuelas).toFixed(2)));
+
+  return {
+    runNormalizado: runNorm,
+    esMultiEscuela: otrasEscuelas.length > 0,
+    horasOtrasEscuelas: Number(horasOtrasEscuelas.toFixed(2)),
+    horasContratoActual: hActual,
+    horasTotalesSlep,
+    limiteLegal,
+    excesoHoras,
+    excedeLimite44h: horasTotalesSlep > limiteLegal,
+    margenDisponibleEnSlep,
+    otrasEscuelas
   };
 }

@@ -283,6 +283,29 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
     );
   };
 
+  const cursosMap = useMemo(() => new Map(cursos.map(c => [c.id, c])), [cursos]);
+  const asigsByCursoId = useMemo(() => {
+    const map = new Map<string, AsignacionHoraria[]>();
+    const push = (cid: string, a: AsignacionHoraria) => {
+      const list = map.get(cid);
+      if (list) list.push(a);
+      else map.set(cid, [a]);
+    };
+    for (const a of asignaciones) {
+      if (a.cursoId) {
+        push(a.cursoId, a);
+      }
+      if (a.cursosCompartidosIds && a.cursosCompartidosIds.length > 0) {
+        for (const cid of a.cursosCompartidosIds) {
+          if (cid && cid !== a.cursoId) {
+            push(cid, a);
+          }
+        }
+      }
+    }
+    return map;
+  }, [asignaciones]);
+
   // Cálculo de disponibilidad y carga horaria de cada docente/asistente (cruzando tope 44h SLEP)
   const disponibilidadDocentes = useMemo(() => {
     const mapa = new Map<
@@ -296,10 +319,16 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
     >();
     const rbdActual = colegio?.rbd || '';
     for (const d of docentes) {
-      const asigsD = asignaciones.filter(a => a.docenteId === d.id || (a.coDocenteId === d.id && a.tieneCoDocente));
-      const totalAsig = asigsD.reduce((sum, a) => {
-        return sum + (a.horasPedagogicasAula || a.horasCronologicasPie || 0);
-      }, 0);
+      const asigsPropias = asignaciones.filter(a => a.docenteId === d.id);
+      const asigsCoDoc = asignaciones.filter(a => a.coDocenteId === d.id && a.tieneCoDocente);
+      const integral = auditarCargaDocenteIntegral(
+        d,
+        asigsPropias,
+        asigsCoDoc,
+        cursosMap,
+        colegio?.porcentajePrioritarios || 0,
+        colegio?.regimenProporcion
+      );
       const evalTerr = evaluarTopeTerritorialDocente({
         run: d.run,
         rbdActual: d.rbd || rbdActual,
@@ -309,14 +338,14 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
         todasLasAsignaciones: propsTodasLasAsignaciones || asignaciones
       });
       mapa.set(d.id, {
-        horasAsignadas: totalAsig,
-        horasLibres: evalTerr.excedeLimite44h ? 0 : Math.max(0, d.horasContrato - totalAsig),
+        horasAsignadas: integral.horasComprometidasDocente,
+        horasLibres: evalTerr.excedeLimite44h ? 0 : integral.horasLibresDocente,
         excedeLimite44h: evalTerr.excedeLimite44h,
         horasTotalesSlep: evalTerr.horasTotalesSlep
       });
     }
     return mapa;
-  }, [docentes, asignaciones, colegio, propsTodosLosDocentes, propsTodosLosColegios, propsTodasLasAsignaciones]);
+  }, [docentes, asignaciones, cursosMap, colegio, propsTodosLosDocentes, propsTodosLosColegios, propsTodasLasAsignaciones]);
 
   const esModoTransversal = cursoSeleccionadoPlan === 'TRANSVERSAL';
   const cursoActivo = esModoTransversal ? null : (cursos.find(c => c.id === cursoSeleccionadoPlan) || cursos[0]);
@@ -378,18 +407,24 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
 
   const educadorasSobreasignadasIds = useMemo(() => {
     const set = new Set<string>();
-    const cursosMap = new Map(cursos.map(c => [c.id, c]));
     docentes.forEach(d => {
       const asigsD = asignaciones.filter(a => a.docenteId === d.id);
       const asigsCoD = asignaciones.filter(a => a.coDocenteId === d.id && a.tieneCoDocente);
       if (asigsD.length === 0 && asigsCoD.length === 0) return;
-      const audit = auditarCargaDocenteIntegral(d, asigsD, asigsCoD, cursosMap, colegio?.porcentajePrioritarios || 0);
+      const audit = auditarCargaDocenteIntegral(
+        d,
+        asigsD,
+        asigsCoD,
+        cursosMap,
+        colegio?.porcentajePrioritarios || 0,
+        colegio?.regimenProporcion
+      );
       if (audit.auditDoc?.esInfractorExcesoLectivo || audit.estaSobreasignado) {
         set.add(d.id);
       }
     });
     return set;
-  }, [docentes, asignaciones, cursos, colegio?.porcentajePrioritarios]);
+  }, [docentes, asignaciones, cursosMap, colegio?.porcentajePrioritarios, colegio?.regimenProporcion]);
 
   // Asignaciones del curso activo (incluyendo asignaturas compartidas en paralelo con este curso)
   const asignacionesCurso = useMemo(() => {
@@ -833,32 +868,34 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
                 const plan = obtenerPlanPorCurso(c.nivel, c.regimen, c.especialidadTp);
                 const hrsPlan = plan ? plan.totalHorasPlan : calcularHorasPlanCurso(c.nivel, c.regimen, c.especialidadTp);
 
-                // Horas de docencia asignadas en el plan regular de este curso (sin inflar por SEP, Co-Docencia ni PIE)
-                const asigsPlanReg = asignaciones.filter(a =>
-                  (a.cursoId === c.id || (a.cursosCompartidosIds && a.cursosCompartidosIds.includes(c.id))) &&
-                  !esApoyoPie(a) &&
-                  !esCoDocenciaNoPie(a) &&
-                  !a.esTallerSep &&
-                  a.tipoApoyo !== 'TALLER_SEP' &&
-                  !a.esTrabajoColaborativo &&
-                  a.tipoApoyo !== 'TRABAJO_COLABORATIVO'
-                );
-                const totDocPlanAsig = asigsPlanReg.reduce((sum, a) => sum + (a.horasPedagogicasAula || 0), 0);
+                // Pre-indexación O(1) por curso: un solo recorrido para Plan Regular, Co-Docencia, SEP y PIE
+                const asigsDelCurso = asigsByCursoId.get(c.id) || [];
+                const asigsPlanReg: AsignacionHoraria[] = [];
+                let totDocPlanAsig = 0;
+                let totCoDoc = 0;
+                let totSep = 0;
+                let totPieAsig = 0;
 
-                // Horas de Co-Docencia No PIE y Agrupaciones Flexibles
-                const asigsCoDoc = asignaciones.filter(a => a.cursoId === c.id && esCoDocenciaNoPie(a));
-                const totCoDoc = asigsCoDoc.reduce((sum, a) => sum + (a.horasPedagogicasAula || 0), 0);
-
-                // Horas de Talleres SEP
-                const asigsSep = asignaciones.filter(a => a.cursoId === c.id && (a.esTallerSep || a.tipoApoyo === 'TALLER_SEP'));
-                const totSep = asigsSep.reduce((sum, a) => sum + (a.horasPedagogicasAula || 0), 0);
+                for (const a of asigsDelCurso) {
+                  const esPie = esApoyoPie(a);
+                  const esCoDoc = esCoDocenciaNoPie(a);
+                  const esSep = Boolean(a.esTallerSep || a.tipoApoyo === 'TALLER_SEP');
+                  const esColab = Boolean(a.esTrabajoColaborativo || a.tipoApoyo === 'TRABAJO_COLABORATIVO');
+                  if (!esPie && !esCoDoc && !esSep && !esColab) {
+                    asigsPlanReg.push(a);
+                    totDocPlanAsig += a.horasPedagogicasAula || 0;
+                  }
+                  if (a.cursoId === c.id) {
+                    if (esCoDoc) totCoDoc += a.horasPedagogicasAula || 0;
+                    if (esSep) totSep += a.horasPedagogicasAula || 0;
+                    if (esPie) totPieAsig += obtenerHorasCronologicasExactasAsig(a);
+                  }
+                }
 
                 // Demanda y asignación PIE en este curso
                 const cNeet = c.alumnosNeet !== undefined ? c.alumnosNeet : 5;
                 const cNeep = c.alumnosNeep !== undefined ? c.alumnosNeep : 2;
                 const demPie = calcularDemandaNormativaPieCurso(cNeet, cNeep, c.regimen === 'JEC');
-                const asigsPie = asignaciones.filter(a => a.cursoId === c.id && esApoyoPie(a));
-                const totPieAsig = asigsPie.reduce((sum, a) => sum + obtenerHorasCronologicasExactasAsig(a), 0);
 
                 // Cobertura específica para Educación Parvularia en horas cronológicas (motor unificado DTO 306)
                 const esParvC = esNivelParvulario(c.nivel);
@@ -1540,18 +1577,25 @@ export const CurriculumDemandaView: React.FC<CurriculumDemandaViewProps> = ({
                                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
                                         <span>🤝 Electivo compartido en paralelo con:</span>
                                         <span className="font-extrabold">
-                                          {cursos.filter(c => a.cursosCompartidosIds?.includes(c.id)).map(c => `${c.nivel} ${c.letra}`).join(', ')}
+                                          {(a.cursosCompartidosIds || [])
+                                            .map(id => cursosMap.get(id))
+                                            .filter((c): c is CursoSae => Boolean(c))
+                                            .map(c => `${c.nivel} ${c.letra}`)
+                                            .join(', ')}
                                         </span>
                                       </span>
                                     </div>
                                   )}
-                                  {a.cursoId !== cursoActivo?.id && (
-                                    <div className="mt-0.5">
-                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                                        <span>🤝 Vinculado desde {cursos.find(c => c.id === a.cursoId)?.nivel} {cursos.find(c => c.id === a.cursoId)?.letra}</span>
-                                      </span>
-                                    </div>
-                                  )}
+                                  {a.cursoId !== cursoActivo?.id && (() => {
+                                    const cursoOrigen = a.cursoId ? cursosMap.get(a.cursoId) : undefined;
+                                    return (
+                                      <div className="mt-0.5">
+                                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                          <span>🤝 Vinculado desde {cursoOrigen?.nivel} {cursoOrigen?.letra}</span>
+                                        </span>
+                                      </div>
+                                    );
+                                  })()}
                                 </td>
                                 <td className="px-4 py-2.5">
                                   {doc ? (

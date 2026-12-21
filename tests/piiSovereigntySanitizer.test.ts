@@ -46,4 +46,30 @@ describe('Capa de Anonimización Determinista PII (piiSovereigntySanitizer)', ()
     expect(sanitizado).not.toContain('15.444.333-2');
     expect(sanitizado).toContain('[RUN_RESERVADO_SLEP]');
   });
+
+  it('redacta nombres de forma case-insensitive y tolerante a tildes/diacríticos', () => {
+    const vault = createDeterministicPiiVault([
+      { run: '12.345.678-9', nombres: 'Juan', apellidos: 'Pérez' }
+    ]);
+
+    const texto = 'Informaron a juan perez, luego a JUAN PÉREZ y finalmente a Juán Perez.';
+    const sanitizado = vault.anonymizeText(texto);
+
+    expect(sanitizado).not.toMatch(/juan\s+p[eé]rez/i);
+    expect(sanitizado).toBe('Informaron a [FUNC_001_NOMBRE], luego a [FUNC_001_NOMBRE] y finalmente a [FUNC_001_NOMBRE].');
+  });
+
+  it('redacta RUNs sin guión en contexto o con dígito verificador K sin tocar RBD, matrícula u horas', () => {
+    const vault = createDeterministicPiiVault([]);
+    const texto = 'Postulante 12345678K y apoyo RUT: 123456789 / run 98765432 en RBD 12345678 con matrícula 1234567 y 44 horas.';
+    const sanitizado = vault.anonymizeText(texto);
+
+    expect(sanitizado).not.toContain('12345678K');
+    expect(sanitizado).not.toContain('123456789');
+    expect(sanitizado).not.toContain('98765432');
+    expect(sanitizado).toContain('RBD 12345678');
+    expect(sanitizado).toContain('matrícula 1234567');
+    expect(sanitizado).toContain('44 horas');
+    expect(sanitizado).toContain('[RUN_RESERVADO_SLEP]');
+  });
 });

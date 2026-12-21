@@ -21,6 +21,8 @@ import {
   normalizarFuentesFinanciamientoDocente,
   normalizarFuentesFinanciamientoAsistente
 } from './auditoriaDocenteService';
+import { esCursoModalidadEpja } from './curricularPlanService';
+import { filtrarDocentesSinDobleConteoCondicional } from './movilidadTerritorialService';
 
 export type CategoriaTipoEstablecimiento = 'ESCUELA' | 'LICEO' | 'JARDIN_VTF';
 
@@ -786,12 +788,15 @@ export function calcularEstadisticasColegio(
     const isJec = c.regimen === 'JEC';
     const cNeet = c.alumnosNeet !== undefined ? c.alumnosNeet : 0;
     const cNeep = c.alumnosNeep !== undefined ? c.alumnosNeep : 0;
-    if (cNeet > 0 || cNeep > 0) {
+    if (!esCursoModalidadEpja(c) && (cNeet > 0 || cNeep > 0)) {
       const pie = calcularDemandaNormativaPieCurso(cNeet, cNeep, isJec);
       horasDemandaPieNormativa += pie.horasTotalCronologicas;
       horasColaborativasDemandadasPie += pie.horasTrabajoColaborativoCronologicas;
     }
   }
+
+  // Excluir vacantes condicionales cuando coexiste titular activo en el mismo (rbd, periodo)
+  const { docentesEfectivos } = filtrarDocentesSinDobleConteoCondicional(docentes);
 
   // Pre-deduplicación defensiva de asignaciones exactas (excluyendo talleres genéricos JEC) y docentes por RUN
   const rawAsigCountByDoc = new Map<string, number>();
@@ -804,7 +809,7 @@ export function calcularEstadisticasColegio(
     }
   }
 
-  const docentesOrdenados = [...docentes].sort(
+  const docentesOrdenados = [...docentesEfectivos].sort(
     (a, b) => (rawAsigCountByDoc.get(b.id) || 0) - (rawAsigCountByDoc.get(a.id) || 0)
   );
   const docentesDedup: Docente[] = [];
@@ -847,9 +852,17 @@ export function calcularEstadisticasColegio(
   }
 
   // 1.1 Talleres Institucionales / Transversales (no asociados a un curso específico)
-  const asignacionesTransversales = asignacionesDedup.filter(
-    a => !a.cursoId || a.cursoId === 'TRANSVERSAL' || a.cursoId === 'SIN_CURSO'
-  );
+  // Excluir asignaciones PIE / Aula de Recursos / Trabajo Colaborativo Art. 86 sin curso para no inflar horasAulaDemandadasPlan
+  const asignacionesTransversales = asignacionesDedup.filter(a => {
+    const sinCurso = !a.cursoId || a.cursoId === 'TRANSVERSAL' || a.cursoId === 'SIN_CURSO';
+    if (!sinCurso) return false;
+    const esPieSinCurso = Boolean(
+      a.esTrabajoColaborativo ||
+      (a.tipoApoyo && /pie|decreto 170|recurso|colaborativo|art\.?\s*86|cl[ií]nico/i.test(a.tipoApoyo)) ||
+      (a.asignatura && /pie|decreto 170|aula de recurso|colaborativo|art\.?\s*86/i.test(a.asignatura))
+    );
+    return !esPieSinCurso;
+  });
   for (const asig of asignacionesTransversales) {
     const hrs = asig.horasPedagogicasAula || 0;
     if (hrs > 0) {
@@ -972,11 +985,31 @@ export function calcularEstadisticasColegio(
     pieTit += pTit;
     pieCon += pCon;
 
-    // Institucionales
-    const dDir = Number(doc.horasDirectivas) || 0;
-    const dInsp = Number(doc.horasInspectorGeneral) || 0;
-    const dTec = Number(doc.horasTecnicoPedagogicas) || 0;
-    const dCoord = (Number(doc.horasCoordinacion) || 0) + (Number(doc.horasCoordinacionPie) || 0) + (Number(doc.horasConvivenciaEscolar) || 0) + (Number(doc.horasExtraescolar) || 0);
+    // Institucionales (priorizar funcionesNoAula cuando existan elementos para evitar ignorarlas o duplicar con campos legados)
+    let dDir = 0;
+    let dInsp = 0;
+    let dTec = 0;
+    let dCoord = 0;
+    if (doc.funcionesNoAula && doc.funcionesNoAula.length > 0) {
+      for (const fn of doc.funcionesNoAula) {
+        const hrs = Number(fn.horas) || 0;
+        if (fn.tipo === 'DIRECTIVA') {
+          dDir += hrs;
+        } else if (fn.tipo === 'INSPECTORIA') {
+          dInsp += hrs;
+        } else if (fn.tipo === 'UTP' || fn.tipo === 'EVALUACION' || fn.tipo === 'ORIENTACION') {
+          dTec += hrs;
+        } else {
+          // COORDINACION, CONVIVENCIA, EXTRAESCOLAR, CRA, ENLACES, GREMIAL, ADMINISTRATIVA, OTRA
+          dCoord += hrs;
+        }
+      }
+    } else {
+      dDir = Number(doc.horasDirectivas) || 0;
+      dInsp = Number(doc.horasInspectorGeneral) || 0;
+      dTec = Number(doc.horasTecnicoPedagogicas) || 0;
+      dCoord = (Number(doc.horasCoordinacion) || 0) + (Number(doc.horasCoordinacionPie) || 0) + (Number(doc.horasConvivenciaEscolar) || 0) + (Number(doc.horasExtraescolar) || 0);
+    }
     const dTallerSep = Number(doc.horasTallerSep) || 0;
     const dColab = Number(doc.horasTrabajoColaborativo) || 0;
 

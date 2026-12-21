@@ -113,6 +113,7 @@ interface FilaAsignacionProps {
   asignacion: AsignacionHoraria;
   docente: Docente;
   cursos: CursoSae[];
+  cursosById?: Map<string, CursoSae>;
   planesDb: PlanEstudioCurricular[];
   asignacionesColegio: AsignacionHoraria[];
   onGuardarAsignacion?: (a: AsignacionHoraria) => Promise<void> | void;
@@ -123,6 +124,7 @@ const FilaAsignacionDocente: React.FC<FilaAsignacionProps> = React.memo(({
   asignacion: a,
   docente,
   cursos,
+  cursosById,
   planesDb,
   asignacionesColegio,
   onGuardarAsignacion,
@@ -188,8 +190,19 @@ const FilaAsignacionDocente: React.FC<FilaAsignacionProps> = React.memo(({
   }, [a.id, a.asignatura, a.horasPedagogicasAula, a.horasCronologicasPie, a.horasColaborativas, a.cursoId, esApoyoAulaCurso, esTrabajoColabDocenteAula]);
 
   const cursoActual = useMemo(() => {
+    if (!a.cursoId) return null;
+    if (cursosById) return cursosById.get(a.cursoId) || null;
     return cursos.find(c => c.id === a.cursoId) || null;
-  }, [cursos, a.cursoId]);
+  }, [cursosById, cursos, a.cursoId]);
+
+  const cursosCompartidosTexto = useMemo(() => {
+    if (!a.cursosCompartidosIds || a.cursosCompartidosIds.length === 0) return '';
+    return a.cursosCompartidosIds
+      .map(id => (cursosById ? cursosById.get(id) : cursos.find(c => c.id === id)))
+      .filter((c): c is CursoSae => Boolean(c))
+      .map(c => `${c.nivel} ${c.letra}`)
+      .join(', ');
+  }, [a.cursosCompartidosIds, cursosById, cursos]);
 
   const infoPlan = useMemo(() => {
     return resolverPlanCurso(cursoActual, planesDb);
@@ -246,7 +259,7 @@ const FilaAsignacionDocente: React.FC<FilaAsignacionProps> = React.memo(({
           onChange={async (e) => {
             const nuevoCursoId = e.target.value;
             if (onGuardarAsignacion) {
-              const nuevoCurso = cursos.find(c => c.id === nuevoCursoId);
+              const nuevoCurso = cursosById ? cursosById.get(nuevoCursoId) : cursos.find(c => c.id === nuevoCursoId);
               let nuevaAsig = a.asignatura;
               if (nuevoCurso) {
                 const planNuevo = resolverPlanCurso(nuevoCurso, planesDb);
@@ -539,11 +552,11 @@ const FilaAsignacionDocente: React.FC<FilaAsignacionProps> = React.memo(({
               <div className="mt-1 flex items-center gap-1">
                 <span 
                   className="px-2 py-0.5 bg-blue-50 text-blue-800 text-[10px] font-bold rounded-md flex items-center gap-1 border border-blue-200"
-                  title={`Asignatura compartida en paralelo con: ${cursos.filter(c => a.cursosCompartidosIds?.includes(c.id)).map(c => `${c.nivel} ${c.letra}`).join(', ')}`}
+                  title={`Asignatura compartida en paralelo con: ${cursosCompartidosTexto}`}
                 >
                   <span>🤝 Compartida con:</span>
                   <span className="font-extrabold text-blue-900">
-                    {cursos.filter(c => a.cursosCompartidosIds?.includes(c.id)).map(c => `${c.nivel} ${c.letra}`).join(', ') || 'Otros Cursos'}
+                    {cursosCompartidosTexto || 'Otros Cursos'}
                   </span>
                 </span>
               </div>
@@ -1918,12 +1931,25 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
     return () => { cancel = true; };
   }, [colegio.rbd]);
 
+  // Pre-indexación O(N) de cursos y docentes para evitar búsquedas .find() repetitivas en loops
+  const cursosById = useMemo(() => {
+    const map = new Map<string, CursoSae>();
+    for (const c of cursos) map.set(c.id, c);
+    return map;
+  }, [cursos]);
+
+  const docentesById = useMemo(() => {
+    const map = new Map<string, Docente>();
+    for (const d of docentes) map.set(d.id, d);
+    return map;
+  }, [docentes]);
+
   const asignacionesDocente = useMemo(() => {
     return asignaciones.filter(a => {
       const lePertenece = a.docenteId === docente.id || (a.coDocenteId === docente.id && a.tieneCoDocente);
       if (!lePertenece) return false;
       if (a.cursoId && a.cursoId !== 'TRANSVERSAL') {
-        const c = cursos.find(curso => curso.id === a.cursoId);
+        const c = cursosById.get(a.cursoId);
         if (c) {
           const es34Medio = !/b[aá]sic[oa]|parvulari|k[ií]nder|transici[oó]n|nt[12]|sala\s*cuna/i.test(c.nivel) &&
             /([34][°ºo]?\s*(medio|em|tp)|tercer[oa]?\s*(medio|em)|cuart[oa]?\s*(medio|em))/i.test(c.nivel);
@@ -1934,7 +1960,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
       }
       return true;
     });
-  }, [asignaciones, docente.id, cursos]);
+  }, [asignaciones, docente.id, cursosById]);
 
   // Purga proactiva si el docente tiene asignada dicha asignatura en cursos de básica/parvularia
   React.useEffect(() => {
@@ -1943,7 +1969,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
       const lePertenece = a.docenteId === docente.id || (a.coDocenteId === docente.id && a.tieneCoDocente);
       if (!lePertenece) return false;
       if (a.cursoId && a.cursoId !== 'TRANSVERSAL') {
-        const c = cursos.find(curso => curso.id === a.cursoId);
+        const c = cursosById.get(a.cursoId);
         if (c) {
           const es34Medio = !/b[aá]sic[oa]|parvulari|k[ií]nder|transici[oó]n|nt[12]|sala\s*cuna/i.test(c.nivel) &&
             /([34][°ºo]?\s*(medio|em|tp)|tercer[oa]?\s*(medio|em)|cuart[oa]?\s*(medio|em))/i.test(c.nivel);
@@ -1957,7 +1983,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
         onEliminarAsignacion(inv.id);
       });
     }
-  }, [asignaciones, docente.id, cursos, onEliminarAsignacion]);
+  }, [asignaciones, docente.id, cursosById, onEliminarAsignacion]);
 
   // Detección estricta de rol Educadora de Párvulo (excluyendo siempre a Educadoras Diferenciales)
   const esEducadora = useMemo(() => {
@@ -1973,14 +1999,14 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
   const cursoInicialSugeridoId = useMemo(() => {
     if (esEducadora) {
       const asigParv = asignacionesDocente.find(a => {
-        const c = cursos.find(cur => cur.id === a.cursoId);
+        const c = a.cursoId ? cursosById.get(a.cursoId) : undefined;
         return c && esNivelParvulario(c.nivel);
       });
       if (asigParv?.cursoId) return asigParv.cursoId;
       if (todosCursosParvulariosEscuela[0]?.id) return todosCursosParvulariosEscuela[0].id;
     }
     return cursos[0]?.id || '';
-  }, [esEducadora, asignacionesDocente, cursos, todosCursosParvulariosEscuela]);
+  }, [esEducadora, asignacionesDocente, cursosById, cursos, todosCursosParvulariosEscuela]);
 
   // Estado para el selector de Curso del Resumen Rápido de Cumplimiento
   const [cursoInspeccionId, setCursoInspeccionId] = useState<string>(cursoInicialSugeridoId);
@@ -1988,16 +2014,16 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
   // Asegurar que para una Educadora de Párvulos el curso seleccionado por defecto sea un curso parvulario si estaba en 1° Básico
   useEffect(() => {
     if (esEducadora && todosCursosParvulariosEscuela.length > 0) {
-      const actual = cursos.find(c => c.id === cursoInspeccionId);
+      const actual = cursosById.get(cursoInspeccionId);
       if (!actual || !esNivelParvulario(actual.nivel)) {
         setCursoInspeccionId(cursoInicialSugeridoId);
       }
     }
-  }, [esEducadora, todosCursosParvulariosEscuela, cursos, cursoInspeccionId, cursoInicialSugeridoId]);
+  }, [esEducadora, todosCursosParvulariosEscuela, cursosById, cursoInspeccionId, cursoInicialSugeridoId]);
 
   const cursoInspeccion = useMemo(() => {
-    return cursos.find(c => c.id === cursoInspeccionId) || (esEducadora ? todosCursosParvulariosEscuela[0] : null) || cursos[0] || null;
-  }, [cursos, cursoInspeccionId, esEducadora, todosCursosParvulariosEscuela]);
+    return cursosById.get(cursoInspeccionId) || (esEducadora ? todosCursosParvulariosEscuela[0] : null) || cursos[0] || null;
+  }, [cursosById, cursos, cursoInspeccionId, esEducadora, todosCursosParvulariosEscuela]);
 
   const planCursoInspeccion = useMemo(() => {
     return resolverPlanCurso(cursoInspeccion, planesDb);
@@ -2026,7 +2052,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
     }
     const ids = new Set<string>();
     asignacionesDocente.forEach(a => {
-      const c = cursos.find(cur => cur.id === a.cursoId);
+      const c = a.cursoId ? cursosById.get(a.cursoId) : undefined;
       if (c && esNivelParvulario(c.nivel)) ids.add(c.id);
     });
     const lista = cursos.filter(c => ids.has(c.id));
@@ -2034,7 +2060,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
       lista.unshift(cursoInspeccion);
     }
     return lista;
-  }, [esEducadora, todosCursosParvulariosEscuela, asignacionesDocente, cursos, cursoInspeccion]);
+  }, [esEducadora, todosCursosParvulariosEscuela, asignacionesDocente, cursosById, cursos, cursoInspeccion]);
 
   // Desglose oficial de Horas Fuera de Aula / Deducibles del docente (Institucionales, SEP, PIE y exentas)
   const desgloseHorasFueraAula = useMemo(() => {
@@ -2053,10 +2079,10 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
   }, [cursoInspeccion, cursosParvulariosDocente, todosCursosParvulariosEscuela]);
 
   // Función auxiliar para calcular el estado normativo de cualquier curso parvulario de la escuela
-  const calcularEstadoCursoParvulario = (cursoParv: CursoSae) => {
+  const calcularEstadoCursoParvulario = (cursoParv: CursoSae, asigsCurso?: AsignacionHoraria[]) => {
     // Helper para determinar si un docente es Educadora de Párvulos idónea para DTO 306
     const esDocParvulo = (docId: string): boolean => {
-      const d = docentes.find(x => x.id === docId);
+      const d = docentesById.get(docId);
       if (!d) return false;
       return d.estamento === 'EDUCADORA_PARVULO' ||
         Boolean(d.esEducadoraParvulo) ||
@@ -2067,7 +2093,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
 
     // Helper para determinar si una asignación es de Apoyo PIE (Decreto 170 / Docente Diferencial)
     const esAsigPie = (a: AsignacionHoraria): boolean => {
-      const d = docentes.find(x => x.id === a.docenteId);
+      const d = docentesById.get(a.docenteId);
       const esDocDiff = Boolean(d && (
         d.estamento === 'DOCENTE_DIFERENCIAL' ||
         ((d.horasPieTitular || 0) + (d.horasPieContrata || 0) > 0 &&
@@ -2080,7 +2106,8 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
       );
     };
 
-    const asigsCursoTodas = asignaciones.filter(a => a.cursoId === cursoParv.id && !a.esTrabajoColaborativo && !a.esTallerSep);
+    const asigsCursoTodas = (asigsCurso || asignaciones.filter(a => a.cursoId === cursoParv.id))
+      .filter(a => !a.esTrabajoColaborativo && !a.esTallerSep);
 
     // Asignaciones de apoyo PIE (Decreto 170): Ingresan como apoyo adicional para NEE, NO cubren ni descuentan permanencia DTO 306
     const asigsApoyoPie = asigsCursoTodas.filter(a => esAsigPie(a));
@@ -2113,7 +2140,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
     mapaHorasEducadoras.forEach((vals, docId) => {
       if (vals.regular > maxRegular) {
         maxRegular = vals.regular;
-        const dObj = docentes.find(x => x.id === docId);
+        const dObj = docentesById.get(docId);
         if (dObj) titularDocente = dObj;
       }
     });
@@ -2169,7 +2196,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
     // Desglose de educadoras/docentes que participan en este curso
     const participantes = [
       ...Array.from(mapaHorasEducadoras.entries()).map(([docId, vals]) => {
-        const dObj = docentes.find(x => x.id === docId);
+        const dObj = docentesById.get(docId);
         return {
           docenteId: docId,
           nombreCompleto: dObj ? `${dObj.nombres.split(' ')[0]} ${dObj.apellidos.split(' ')[0]}` : 'Educadora',
@@ -2180,7 +2207,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
         };
       }),
       ...asigsApoyoPie.map(a => {
-        const dObj = docentes.find(x => x.id === a.docenteId);
+        const dObj = docentesById.get(a.docenteId);
         const h = a.horasPedagogicasAula || a.horasCronologicasPie || 0;
         return {
           docenteId: a.docenteId,
@@ -2192,7 +2219,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
         };
       }),
       ...asigsTalleresOtrosDocentes.map(a => {
-        const dObj = docentes.find(x => x.id === a.docenteId);
+        const dObj = docentesById.get(a.docenteId);
         const h = a.horasPedagogicasAula || a.horasCronologicasPie || 0;
         return {
           docenteId: a.docenteId,
@@ -2218,16 +2245,26 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
 
   // Tablero panorámico de todos los cursos parvularios de la escuela
   const resumenTodosCursosParvularios = useMemo(() => {
+    const asigsPorCurso = new Map<string, AsignacionHoraria[]>();
+    for (const a of asignaciones) {
+      if (!a.cursoId) continue;
+      let list = asigsPorCurso.get(a.cursoId);
+      if (!list) {
+        list = [];
+        asigsPorCurso.set(a.cursoId, list);
+      }
+      list.push(a);
+    }
     return todosCursosParvulariosEscuela.map(c => ({
       curso: c,
-      estado: calcularEstadoCursoParvulario(c)
+      estado: calcularEstadoCursoParvulario(c, asigsPorCurso.get(c.id))
     }));
-  }, [todosCursosParvulariosEscuela, asignaciones, docentes, docente, colegio.porcentajePrioritarios]);
+  }, [todosCursosParvulariosEscuela, asignaciones, docentes, docentesById, docente, colegio.porcentajePrioritarios]);
 
   const dotacionParvulariaCursoActivo = useMemo(() => {
     if (!cursoParvularioActivo) return null;
     return calcularEstadoCursoParvulario(cursoParvularioActivo);
-  }, [cursoParvularioActivo, colegio.porcentajePrioritarios, docente, docentes, asignaciones]);
+  }, [cursoParvularioActivo, colegio.porcentajePrioritarios, docente, docentes, docentesById, asignaciones]);
 
   // Cálculo de Carga Horaria y Proporción Docente Ley 20.903 en tiempo real para este docente
   const resumenCargaHoraria = useMemo(() => {
@@ -2257,7 +2294,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
         || '65_35');
 
     asigsProporcionales.forEach(a => {
-      const c = cursos.find(cur => cur.id === a.cursoId);
+      const c = a.cursoId ? cursosById.get(a.cursoId) : undefined;
       const esParvCurso = Boolean((c && esNivelParvulario(c.nivel)) || a.esCoDocenciaParvularia);
       const es60 = (esEducadora && (esParvCurso || !c))
         ? (c?.regimenProporcion ? c.regimenProporcion === '60_40' : regDefectoParv === '60_40')
@@ -2370,7 +2407,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
         minutosHnlTotal
       }
     };
-  }, [asignacionesDocente, cursos, cursoParvularioActivo, todosCursosParvulariosEscuela, colegio.porcentajePrioritarios, colegio.regimenProporcion, docente, esEducadora, horasNoAulaDocente, horasContratoDisponiblesAula]);
+  }, [asignacionesDocente, cursosById, cursoParvularioActivo, todosCursosParvulariosEscuela, colegio.porcentajePrioritarios, colegio.regimenProporcion, docente, esEducadora, horasNoAulaDocente, horasContratoDisponiblesAula]);
 
   // Lista exclusiva de Educadoras de Párvulos disponibles en el colegio con su capacidad de aula (60m) y contrato libre
   const educadorasDisponibles = useMemo(() => {
@@ -2380,14 +2417,21 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
         || colegio.regimenProporcion
         || '65_35');
 
-    const mapeados = docentes.map(d => {
-      const esEdParv = d.estamento === 'EDUCADORA_PARVULO' ||
-        Boolean(d.esEducadoraParvulo) ||
-        Boolean(d.cargoInstitucional && /p[aá]rvulo|infantil|prek[ií]nder|k[ií]nder/i.test(d.cargoInstitucional)) ||
-        Boolean(d.titulo && /p[aá]rvulo|infantil|preescolar/i.test(d.titulo)) ||
-        Boolean(d.funcionPrincipal && /p[aá]rvulo|infantil|prek[ií]nder|k[ií]nder/i.test(d.funcionPrincipal));
+    const asigsPorDocenteSinColab = new Map<string, AsignacionHoraria[]>();
+    for (const a of asignaciones) {
+      if (a.esTrabajoColaborativo) continue;
+      let list = asigsPorDocenteSinColab.get(a.docenteId);
+      if (!list) {
+        list = [];
+        asigsPorDocenteSinColab.set(a.docenteId, list);
+      }
+      list.push(a);
+    }
 
-      const asigsD = asignaciones.filter(a => a.docenteId === d.id && !a.esTrabajoColaborativo);
+    const mapeados = docentes.map(d => {
+      const esEdParv = esDocenteEducadoraParvulos(d);
+
+      const asigsD = asigsPorDocenteSinColab.get(d.id) || [];
       const horasAulaAsignadas = Math.round(asigsD.reduce((s, a) => s + (a.horasPedagogicasAula || a.horasCronologicasPie || 0), 0) * 100) / 100;
       const horasContrato = d.horasContrato || 0;
       const desgloseD = d.id === docente.id
@@ -3547,6 +3591,7 @@ export const DocenteAsignacionPanel: React.FC<DocenteAsignacionPanelProps> = ({
                 asignacion={a}
                 docente={docente}
                 cursos={cursos}
+                cursosById={cursosById}
                 planesDb={planesDb}
                 asignacionesColegio={asignaciones}
                 onGuardarAsignacion={onGuardarAsignacion}

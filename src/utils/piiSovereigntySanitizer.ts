@@ -19,8 +19,48 @@ export interface PiiVault {
 // Expresión regular exhaustiva para diagnósticos clínicos del Decreto 170 / 2009 y patologías laborales
 export const CLINICAL_NEE_REGEX = /\b(tea|trastorno\s+del\s+espectro\s+autista|asperger|tdah|tda\b|deficit\s+atencional|déficit\s+atencional|discapacidad\s+intelectual|\bdi\b|funcionamiento\s+intelectual\s+limitrofe|\bfil\b|\btel\b|trastorno\s+espec[ií]fico\s+del\s+lenguaje|s[ií]ndrome\s+de\s+down|hipoacusia|sordera|sordoceguera|ceguera|baja\s+visi[oó]n|multid[eé]ficit|retos\s+m[uú]ltiples|trastorno\s+motor|par[aá]lisis\s+cerebral|licencia\s+psiqui[aá]trica|depresi[oó]n\s+severa|salud\s+mental)\b/gi;
 
-// Expresión regular para RUN chileno con o sin puntos y dígito verificador
-export const CHILEAN_RUN_REGEX = /\b\d{1,2}\.?\d{3}\.?\d{3}[-‐][0-9kK]\b/g;
+// Expresión regular para RUN chileno con o sin puntos y dígito verificador,
+// más RUNs sin guión de 7-9 caracteres (terminados en K o precedidos por contexto RUN/RUT).
+export const CHILEAN_RUN_REGEX = /\b\d{1,2}\.?\d{3}\.?\d{3}[-‐][0-9k]\b|\b\d{7,8}k\b|(?<=\b(?:run|rut)\s*:?\s*)\d{7,9}\b/gi;
+
+const ACCENT_CLASS_MAP: Record<string, string> = {
+  a: '[aáàäâã]',
+  e: '[eéèëê]',
+  i: '[iíìïî]',
+  o: '[oóòöôõ]',
+  u: '[uúùüû]',
+  n: '[nñ]',
+  c: '[cç]'
+};
+
+/**
+ * Construye una regex case-insensitive y tolerante a tildes/diacríticos para buscar
+ * nombres o identificadores sin alterar el resto del texto.
+ */
+function buildAccentInsensitiveRegex(value: string): RegExp {
+  const normalized = value.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  let pattern = '';
+  let inWhitespace = false;
+
+  for (const ch of normalized) {
+    if (/\s/.test(ch)) {
+      if (!inWhitespace) {
+        pattern += '\\s+';
+        inWhitespace = true;
+      }
+      continue;
+    }
+    inWhitespace = false;
+    const lower = ch.toLowerCase();
+    if (ACCENT_CLASS_MAP[lower]) {
+      pattern += ACCENT_CLASS_MAP[lower];
+    } else {
+      pattern += ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+
+  return new RegExp(pattern, 'gi');
+}
 
 /**
  * Crea una bóveda determinista reversible para ofuscar RUNs y Nombres de funcionarios
@@ -93,8 +133,9 @@ export function createDeterministicPiiVault(
     let sanitized = input;
 
     // 1. Reemplazar nombres y RUNs conocidos por sus tokens deterministas
+    // (case-insensitive y tolerante a tildes/diacríticos)
     for (const [realVal, token] of sortedEntries) {
-      sanitized = sanitized.split(realVal).join(token);
+      sanitized = sanitized.replace(buildAccentInsensitiveRegex(realVal), token);
     }
 
     // 2. Redactar cualquier RUN residual no indexado en la lista

@@ -3,8 +3,13 @@ import {
   obtenerDocentesConsolidadosTerritorio,
   consolidarCarteraTerritorial 
 } from '../src/services/dotacionCalculationService';
-import { evaluarTopeTerritorialDocente } from '../src/services/auditoriaDocenteService';
+import {
+  evaluarTopeTerritorialDocente,
+  evaluarTopeTerritorialAsistente,
+  normalizarFuentesFinanciamientoAsistente
+} from '../src/services/auditoriaDocenteService';
 import type { Establecimiento, Docente, AsignacionHoraria } from '../src/types';
+import type { AsistenteEducacion } from '../src/types/asistentesTypes';
 
 describe('Consolidación Territorial de Docentes Multi-Contrato y Financiamiento', () => {
   const colegioA: Establecimiento = {
@@ -381,5 +386,194 @@ describe('Consolidación Territorial de Docentes Multi-Contrato y Financiamiento
     });
     expect(evalNn.esMultiEscuela).toBe(false);
     expect(evalNn.excedeLimite44h).toBe(false);
+  });
+
+  it('evaluarTopeTerritorialDocente excluye vacanteCondicional y No Continuidad de otros colegios (y respeta excluirNoContinuidad: false)', () => {
+    const docentes: Docente[] = [
+      {
+        id: 'd-actual',
+        rbd: '3451',
+        run: '16.111.222-3',
+        nombres: 'Carla',
+        apellidos: 'Rojas',
+        calidadJuridica: 'CONTRATA',
+        estamento: 'DOCENTE_AULA',
+        horasContrato: 30
+      },
+      {
+        id: 'd-otro-cond',
+        rbd: '3480',
+        run: '16111222-3',
+        nombres: 'Carla',
+        apellidos: 'Rojas',
+        calidadJuridica: 'CONTRATA',
+        estamento: 'DOCENTE_AULA',
+        horasContrato: 15,
+        vacanteCondicional: true
+      },
+      {
+        id: 'd-otro-nc',
+        rbd: '3480',
+        run: '16.111.222-3',
+        nombres: 'Carla',
+        apellidos: 'Rojas',
+        calidadJuridica: 'CONTRATA',
+        estamento: 'DOCENTE_AULA',
+        horasContrato: 20,
+        propuestaGdp: 'No Continuidad'
+      }
+    ];
+
+    const evalPorDefecto = evaluarTopeTerritorialDocente({
+      run: '16.111.222-3',
+      rbdActual: '3451',
+      horasContratoActual: 30,
+      todosLosDocentes: docentes,
+      todosLosColegios: [colegioA, colegioB]
+    });
+    expect(evalPorDefecto.esMultiEscuela).toBe(false);
+    expect(evalPorDefecto.horasOtrasEscuelas).toBe(0);
+    expect(evalPorDefecto.horasTotalesSlep).toBe(30);
+    expect(evalPorDefecto.excedeLimite44h).toBe(false);
+
+    const evalIncluyendoNc = evaluarTopeTerritorialDocente({
+      run: '16.111.222-3',
+      rbdActual: '3451',
+      horasContratoActual: 30,
+      todosLosDocentes: docentes,
+      todosLosColegios: [colegioA, colegioB],
+      excluirNoContinuidad: false
+    });
+    expect(evalIncluyendoNc.esMultiEscuela).toBe(true);
+    expect(evalIncluyendoNc.horasOtrasEscuelas).toBe(20); // sigue excluyendo vacanteCondicional
+    expect(evalIncluyendoNc.horasTotalesSlep).toBe(50);
+    expect(evalIncluyendoNc.excedeLimite44h).toBe(true);
+    expect(evalIncluyendoNc.excesoHoras).toBe(6);
+  });
+
+  it('evaluarTopeTerritorialAsistente detecta exceso >44h multi-escuela, ignora RUN NN y excluye No Continuidad', () => {
+    const baseAsist = {
+      periodo: 2027,
+      cargoFuncion: 'Inspector de Patio',
+      estamento: 'PARADOCENTE_INSPECTORIA' as const,
+      horasSubvencionGeneralIndefinido: 0,
+      horasSubvencionGeneralPlazoFijo: 0,
+      horasSepIndefinido: 0,
+      horasSepPlazoFijo: 0,
+      horasPieIndefinido: 0,
+      horasPiePlazoFijo: 0,
+      activo: true
+    };
+
+    const asistentes: AsistenteEducacion[] = [
+      {
+        ...baseAsist,
+        id: 'as-a',
+        rbd: '3451',
+        run: '17.222.333-4',
+        nombres: 'Jorge',
+        apellidos: 'Vidal',
+        horasContrato: 30,
+        horasSubvencionGeneralIndefinido: 30
+      },
+      {
+        ...baseAsist,
+        id: 'as-b',
+        rbd: '3480',
+        run: '17222333-4',
+        nombres: 'Jorge',
+        apellidos: 'Vidal',
+        horasContrato: 20,
+        horasSubvencionGeneralPlazoFijo: 20
+      },
+      {
+        ...baseAsist,
+        id: 'as-b-nc',
+        rbd: '3480',
+        run: '17.222.333-4',
+        nombres: 'Jorge',
+        apellidos: 'Vidal',
+        horasContrato: 10,
+        propuestaGdp: 'No Continuidad'
+      },
+      {
+        ...baseAsist,
+        id: 'as-nn-a',
+        rbd: '3451',
+        run: 'POR PROVEER',
+        nombres: 'Vacante',
+        apellidos: 'A',
+        horasContrato: 44,
+        esVacanteNn: true
+      },
+      {
+        ...baseAsist,
+        id: 'as-nn-b',
+        rbd: '3480',
+        run: 'POR PROVEER',
+        nombres: 'Vacante',
+        apellidos: 'B',
+        horasContrato: 44,
+        esVacanteNn: true
+      }
+    ];
+
+    const evalMulti = evaluarTopeTerritorialAsistente({
+      run: '17.222.333-4',
+      rbdActual: '3451',
+      horasContratoActual: 30,
+      todosLosAsistentes: asistentes,
+      todosLosColegios: [colegioA, colegioB]
+    });
+
+    expect(evalMulti.esMultiEscuela).toBe(true);
+    expect(evalMulti.horasOtrasEscuelas).toBe(20); // excluye No Continuidad (10h)
+    expect(evalMulti.horasTotalesSlep).toBe(50);
+    expect(evalMulti.excedeLimite44h).toBe(true);
+    expect(evalMulti.excesoHoras).toBe(6);
+    expect(evalMulti.margenDisponibleEnSlep).toBe(24);
+    expect(evalMulti.otrasEscuelas).toHaveLength(1);
+    expect(evalMulti.otrasEscuelas[0].nombreColegio).toBe('Colegio Quilamapu');
+
+    const evalNn = evaluarTopeTerritorialAsistente({
+      run: 'POR PROVEER',
+      rbdActual: '3451',
+      horasContratoActual: 44,
+      todosLosAsistentes: asistentes,
+      todosLosColegios: [colegioA, colegioB]
+    });
+    expect(evalNn.esMultiEscuela).toBe(false);
+    expect(evalNn.excedeLimite44h).toBe(false);
+    expect(evalNn.horasOtrasEscuelas).toBe(0);
+  });
+
+  it('normalizarFuentesFinanciamientoAsistente preserva horasProRetencion y mantiene suma igual a horasContrato', () => {
+    const exacto = normalizarFuentesFinanciamientoAsistente(40, 20, 0, 10, 0, 0, 0, 0, 10);
+    expect(exacto.proRetencion).toBe(10);
+    expect(
+      exacto.subvGenIndefinido +
+        exacto.subvGenPlazoFijo +
+        exacto.sepIndefinido +
+        exacto.sepPlazoFijo +
+        exacto.pieIndefinido +
+        exacto.piePlazoFijo +
+        exacto.honorarios +
+        exacto.proRetencion
+    ).toBe(40);
+
+    const ajustado = normalizarFuentesFinanciamientoAsistente(30, 20, 0, 10, 0, 0, 0, 0, 8);
+    expect(ajustado.proRetencion).toBe(8);
+    expect(ajustado.sepIndefinido).toBe(10);
+    expect(ajustado.subvGenIndefinido).toBe(12);
+    expect(
+      ajustado.subvGenIndefinido +
+        ajustado.subvGenPlazoFijo +
+        ajustado.sepIndefinido +
+        ajustado.sepPlazoFijo +
+        ajustado.pieIndefinido +
+        ajustado.piePlazoFijo +
+        ajustado.honorarios +
+        ajustado.proRetencion
+    ).toBe(30);
   });
 });

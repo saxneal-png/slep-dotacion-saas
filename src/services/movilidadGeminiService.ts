@@ -446,7 +446,7 @@ export async function sugerirHomologacionCurricularTpGemini(
       'Solo entrega una orientación técnica cualitativa sobre homologación curricular de módulos TP, sujeta a validación humana.',
       'Responde EXCLUSIVAMENTE en JSON válido con las llaves:',
       '{ "recomendacionIa": string, "equivalenciasCurricularesSugeridas": string[], "criteriosAdicionales": string[] }',
-      `Docente: ${input.nombreDocente || 'No informado'}`,
+      'Docente: [FUNCIONARIO_RESERVADO]',
       `Título / Mención / Asignatura docente: ${mencionDocente || 'No informado'}`,
       `Especialidad de vacante destino: ${input.especialidadVacante || 'No informada'}`,
       `Nivel / Curso: ${input.nivelCurso || 'EMTP'}`,

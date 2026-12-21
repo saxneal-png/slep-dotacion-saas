@@ -86,6 +86,38 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
 
   const periodoActivo = cursos[0]?.periodo || docentes[0]?.periodo || 2027;
 
+  // 0. Índices O(1) para evitar búsquedas O(N²) / O(N³) en cálculos PIE
+  const docentesById = useMemo(() => new Map(docentes.map(d => [d.id, d])), [docentes]);
+  const asistentesById = useMemo(() => new Map(asistentes.map(a => [a.id, a])), [asistentes]);
+  const cursosById = useMemo(() => new Map(cursos.map(c => [c.id, c])), [cursos]);
+  const { asigsByCursoId, asigsByDocenteId, asigsByCoDocenteId } = useMemo(() => {
+    const byCurso = new Map<string, AsignacionHoraria[]>();
+    const byDocente = new Map<string, AsignacionHoraria[]>();
+    const byCoDocente = new Map<string, AsignacionHoraria[]>();
+    for (const a of asignaciones) {
+      if (a.cursoId) {
+        const list = byCurso.get(a.cursoId);
+        if (list) list.push(a);
+        else byCurso.set(a.cursoId, [a]);
+      }
+      if (a.docenteId) {
+        const list = byDocente.get(a.docenteId);
+        if (list) list.push(a);
+        else byDocente.set(a.docenteId, [a]);
+      }
+      if (a.coDocenteId && a.tieneCoDocente) {
+        const list = byCoDocente.get(a.coDocenteId);
+        if (list) list.push(a);
+        else byCoDocente.set(a.coDocenteId, [a]);
+      }
+    }
+    return {
+      asigsByCursoId: byCurso,
+      asigsByDocenteId: byDocente,
+      asigsByCoDocenteId: byCoDocente
+    };
+  }, [asignaciones]);
+
   // 1. Demandas y asignaciones PIE por curso
   const demandasCursos = useMemo(() => {
     return cursos.map(c => {
@@ -119,7 +151,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
           }
         : calcularDemandaNormativaPieCurso(neetVal, neepVal, isJec);
 
-      const asigsCurso = asignaciones.filter(a => a.cursoId === c.id);
+      const asigsCurso = asigsByCursoId.get(c.id) || [];
       const asigsPie = asigsCurso.filter(a => {
         if (a.esTallerSep || a.esTrabajoColaborativo || (a.tipoApoyo && /sep|colaborativ/i.test(a.tipoApoyo))) {
           return false;
@@ -133,14 +165,14 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
           return false;
         }
         // Técnicos y Asistentes Diferenciales NO cubren horas Docentes ni horas PAE (Ord. N° 2622/2026)
-        const asisPrincipal = asistentes.find(as => as.id === a.docenteId);
+        const asisPrincipal = asistentesById.get(a.docenteId);
         if (asisPrincipal && !esAsistenteProfesionalPaeValido(asisPrincipal)) {
           return false;
         }
         if (/t[eé]c(?:nico|nica|\.)\s*(?:diferencial|especial|pie)|asistente\s+diferencial/i.test(`${a.asignatura || ''} ${a.tipoApoyo || ''}`)) {
           return false;
         }
-        const docPrincipal = docentes.find(d => d.id === a.docenteId);
+        const docPrincipal = docentesById.get(a.docenteId);
         const esDocPrincipalPie =
           docPrincipal &&
           (esDocenteEducacionEspecialPie(docPrincipal) || docPrincipal.estamento === 'PROFESIONAL_PAE');
@@ -152,7 +184,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
       });
 
       const asigsDiferencial = asigsPie.filter(a => {
-        const doc = docentes.find(d => d.id === a.docenteId || d.id === a.coDocenteId);
+        const doc = docentesById.get(a.docenteId) || (a.coDocenteId ? docentesById.get(a.coDocenteId) : undefined);
         if (doc?.estamento === 'PROFESIONAL_PAE') return false;
         if (a.tipoApoyo && /pae|cl[ií]nico/i.test(a.tipoApoyo)) return false;
         return Boolean(
@@ -161,10 +193,11 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
             (a.asignatura && /co-docencia|recurso|diferencial/i.test(a.asignatura))
         );
       });
+      const asigsDiferencialIds = new Set(asigsDiferencial.map(a => a.id));
 
       const asigsPae = asigsPie.filter(a => {
-        if (asigsDiferencial.includes(a)) return false;
-        const asis = asistentes.find(as => as.id === a.docenteId);
+        if (asigsDiferencialIds.has(a.id)) return false;
+        const asis = asistentesById.get(a.docenteId);
         if (asis && !esAsistenteProfesionalPaeValido(asis)) return false;
         const textoAsig = `${a.asignatura || ''} ${a.tipoApoyo || ''}`;
         if (/t[eé]c(?:nico|nica|\.)\s*(?:diferencial|especial|pie)|asistente\s+diferencial/i.test(textoAsig)) {
@@ -206,7 +239,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
         esExentoPie
       };
     });
-  }, [cursos, asignaciones, docentes, asistentes, draftInputs, colegio.porcentajePrioritarios]);
+  }, [cursos, asigsByCursoId, docentesById, asistentesById, draftInputs, colegio.porcentajePrioritarios]);
 
   const cursosConPieCount = demandasCursos.filter(
     d => !d.esExentoPie && (d.demanda.neetCount > 0 || d.demanda.neepCount > 0)
@@ -221,8 +254,6 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
   const totalHorasPieAsignadas = demandasCursos.reduce((sum, d) => sum + d.horasPieAsignadasCurso, 0);
 
   // 2. Disponibilidad real de Educadoras Diferenciales bajo Ley 20.903 (HA 45m)
-  const cursosMap = useMemo(() => new Map(cursos.map(c => [c.id, c])), [cursos]);
-
   const docentesDiferenciales = useMemo(() => {
     return docentes
       .filter(d => esDocenteEducacionEspecialPie(d) && d.estamento !== 'PROFESIONAL_PAE')
@@ -242,14 +273,15 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
         const horasCoord = coordFunciones > 0 ? coordFunciones : d.horasCoordinacionPie || 0;
         const horasDirectasDisponibles = Math.max(0, horasTotal - horasCoord);
 
-        const docenteAsigs = asignaciones.filter(a => a.docenteId === d.id);
-        const coDocenteAsigs = asignaciones.filter(a => a.coDocenteId === d.id && a.tieneCoDocente);
-        const asigsDoc = [...docenteAsigs, ...coDocenteAsigs.filter(ca => !docenteAsigs.some(da => da.id === ca.id))];
+        const docenteAsigs = asigsByDocenteId.get(d.id) || [];
+        const coDocenteAsigs = asigsByCoDocenteId.get(d.id) || [];
+        const docenteAsigsIds = new Set(docenteAsigs.map(da => da.id));
+        const asigsDoc = [...docenteAsigs, ...coDocenteAsigs.filter(ca => !docenteAsigsIds.has(ca.id))];
         const audit = auditarCargaDocenteIntegral(
           d,
           docenteAsigs,
           coDocenteAsigs,
-          cursosMap,
+          cursosById,
           colegio.porcentajePrioritarios || 0
         );
 
@@ -272,7 +304,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
         const cursosResumen = asigsDoc
           .filter(a => !a.esTrabajoColaborativo && !a.esTallerSep)
           .map(a => {
-            const c = cursos.find(cur => cur.id === a.cursoId);
+            const c = cursosById.get(a.cursoId);
             const nombreCurso = c ? `${c.nivel} ${c.letra}` : 'Aula de Recursos';
             return `${nombreCurso} (${getHorasAulaLectivaAsig(a)} HA)`;
           });
@@ -290,7 +322,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
           cursosResumen
         };
       });
-  }, [docentes, asignaciones, cursos, cursosMap, colegio.porcentajePrioritarios]);
+  }, [docentes, asigsByDocenteId, asigsByCoDocenteId, cursosById, colegio.porcentajePrioritarios]);
 
   const horasContratadasDiferencial = docentesDiferenciales.reduce((s, d) => s + d.horasDirectasDisponibles, 0);
   const horasContratadasDiferencialBrutas = docentesDiferenciales.reduce((s, d) => s + d.horasTotal, 0);
@@ -323,7 +355,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
           .filter(f => f.financiamiento !== 'PIE')
           .reduce((s, f) => s + (Number(f.horas) || 0), 0);
 
-        const asigsDoc = asignaciones.filter(a => a.docenteId === d.id);
+        const asigsDoc = asigsByDocenteId.get(d.id) || [];
         const asigsPieDoc = asigsDoc.filter(a => !esAsigNoPie(a));
         const horasNoPieAsig = asigsDoc
           .filter(esAsigNoPie)
@@ -341,7 +373,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
         const horasAsignadas = asigsPieDoc.reduce((s, a) => s + obtenerHorasCronologicasExactasAsig(a), 0);
         const horasLibres = Math.max(0, Math.round((horasPae - horasAsignadas) * 100) / 100);
         const cursosResumen = asigsPieDoc.map(a => {
-          const c = cursos.find(cur => cur.id === a.cursoId);
+          const c = cursosById.get(a.cursoId);
           return `${c ? `${c.nivel} ${c.letra}` : 'Sin curso'} (${obtenerHorasCronologicasExactasAsig(a)}h)`;
         });
         return {
@@ -359,10 +391,11 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
         };
       });
 
+    const docentesPaeRunSet = new Set(docentesPaeList.map(d => d.run.trim()));
     const asistentesPaeList = asistentes
       .filter(a => {
         if (!esAsistenteProfesionalPaeValido(a)) return false;
-        return !docentesPaeList.some(d => d.run.trim() === a.run.trim());
+        return !docentesPaeRunSet.has(a.run.trim());
       })
       .map(a => {
         const hPieRaw = (Number(a.horasPieIndefinido) || 0) + (Number(a.horasPiePlazoFijo) || 0);
@@ -372,7 +405,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
           (Number(a.horasSepIndefinido) || 0) +
           (Number(a.horasSepPlazoFijo) || 0) +
           (Number(a.horasProRetencion) || 0);
-        const asigsAsis = asignaciones.filter(asig => asig.docenteId === a.id);
+        const asigsAsis = asigsByDocenteId.get(a.id) || [];
         const asigsPieAsis = asigsAsis.filter(asig => !esAsigNoPie(asig));
         const horasNoPieAsig = asigsAsis
           .filter(esAsigNoPie)
@@ -390,7 +423,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
         const horasAsignadas = asigsPieAsis.reduce((s, asig) => s + obtenerHorasCronologicasExactasAsig(asig), 0);
         const horasLibres = Math.max(0, Math.round((hPie - horasAsignadas) * 100) / 100);
         const cursosResumen = asigsPieAsis.map(asig => {
-          const c = cursos.find(cur => cur.id === asig.cursoId);
+          const c = cursosById.get(asig.cursoId);
           return `${c ? `${c.nivel} ${c.letra}` : 'Sin curso'} (${obtenerHorasCronologicasExactasAsig(asig)}h)`;
         });
         return {
@@ -409,7 +442,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
       });
 
     return [...docentesPaeList, ...asistentesPaeList];
-  }, [docentes, asistentes, asignaciones, cursos]);
+  }, [docentes, asistentes, asigsByDocenteId, cursosById]);
 
   const horasContratadasPae = profesionalesPae.reduce((s, p) => s + p.horasPae, 0);
   const haDemanda65 = demandasCursos
@@ -430,13 +463,13 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
     return docentes
       .filter(d => !esDocenteEducacionEspecialPie(d) && d.estamento !== 'PROFESIONAL_PAE')
       .map(d => {
-        const asigsColab = asignaciones.filter(a => a.docenteId === d.id && esAsignacionTrabajoColaborativo(a));
+        const asigsColab = (asigsByDocenteId.get(d.id) || []).filter(a => esAsignacionTrabajoColaborativo(a));
         const cronAsigsColab = asigsColab.reduce((s, a) => s + obtenerHorasCronologicasTrabajoColab(a, false), 0);
         const hColabDoc = Number(d.horasTrabajoColaborativo) || 0;
         const hPieContrato = (Number(d.horasPieTitular) || 0) + (Number(d.horasPieContrata) || 0);
         const horasColab = Math.round(Math.max(cronAsigsColab, hColabDoc, hPieContrato) * 100) / 100;
         const cursosResumen = asigsColab.map(a => {
-          const c = cursos.find(cur => cur.id === a.cursoId);
+          const c = cursosById.get(a.cursoId);
           return `${c ? `${c.nivel} ${c.letra}` : 'General'} (${obtenerHorasCronologicasTrabajoColab(a, false)}h)`;
         });
         return {
@@ -451,7 +484,7 @@ export const PieAuditorView: React.FC<PieAuditorViewProps> = ({
         };
       })
       .filter(d => d.horasColab > 0);
-  }, [docentes, asignaciones, cursos]);
+  }, [docentes, asigsByDocenteId, cursosById]);
 
   const totalColabAsignadasAula = Math.round(docentesAulaColab.reduce((s, d) => s + d.horasColab, 0) * 100) / 100;
   const saldoColabPorAsignar = Math.round((totalDemandaColab - totalColabAsignadasAula) * 100) / 100;

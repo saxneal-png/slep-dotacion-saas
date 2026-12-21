@@ -342,8 +342,9 @@ export function guardarAsistentesBatchSync(
         horas_vigentes_anterior, propuesta_gdp, remuneracion_mensual_app, fecha_inicio_contrato, fecha_termino_contrato,
         accion_pme_sep, horas_pro_retencion, descripcion_funcion_gdp, estado_sancion_gdp, horas_aprobadas_gdp,
         situacion_final_gdp, observaciones_director, observaciones_slep, horas_honorarios,
-        es_vtf, funcion_vtf, grupo_jisc_id, hora_ingreso_turno, hora_salida_turno
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        es_vtf, funcion_vtf, grupo_jisc_id, hora_ingreso_turno, hora_salida_turno,
+        es_vacante_nn, tipo_vacante, justificacion_vacante, estado_necesidad, motivo_estado_necesidad
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (const a of asistentes) {
@@ -406,7 +407,12 @@ export function guardarAsistentesBatchSync(
         a.funcionVtf || null,
         a.grupoJiscId || null,
         a.horaIngresoTurno || null,
-        a.horaSalidaTurno || null
+        a.horaSalidaTurno || null,
+        a.esVacanteNn ? 1 : 0,
+        a.tipoVacante || null,
+        a.justificacionVacante || null,
+        a.estadoNecesidad || null,
+        a.motivoEstadoNecesidad || null
       ]);
     }
     delDupStmt.free();

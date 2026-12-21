@@ -464,9 +464,14 @@ export async function consultarCopilotGemini(
   }
 
   // Capa de anonimización determinista PII (Ley 19.628 / Decreto 170)
+  const catSchool = SLEP_VALLE_DIGUILLIN_SCHOOLS.find(s => s.rbd === contexto.establecimiento.rbd);
+  const directorOficial = contexto.establecimiento.director || catSchool?.director;
   const vault = createDeterministicPiiVault([
     ...contexto.docentes,
-    ...contexto.todosLosDocentesTerritorio
+    ...contexto.todosLosDocentesTerritorio,
+    ...(directorOficial && directorOficial.trim() && directorOficial.trim() !== 'No especificado en ficha'
+      ? [{ teacher_name: directorOficial.trim() }]
+      : [])
   ]);
 
   const sanitizedResumen = vault.anonymizeText(contexto.resumenTexto);

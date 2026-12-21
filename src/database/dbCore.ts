@@ -135,16 +135,67 @@ let persistDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let isDbDirty = false;
 let persistChain: Promise<void> = Promise.resolve();
 
-// Auto-guardado de emergencia en cierre o desenfoque de ventana
-if (typeof window !== 'undefined') {
-  window.addEventListener('beforeunload', () => {
-    if (isDbDirty && dbInstance) {
-      try {
-        const data = dbInstance.export();
-        setIdbBytes(STORAGE_KEY, data).catch(() => {});
-      } catch (e) {
-        console.error('Error en beforeunload al exportar SQLite:', e);
+const SYNC_CHANNEL_NAME = 'slep_sqlite_sync';
+const tabId =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `tab_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+type SqliteSyncMessage = { type: 'DB_SAVED'; tabId: string; ts: number };
+
+let syncChannel: BroadcastChannel | null = null;
+if (typeof BroadcastChannel !== 'undefined') {
+  try {
+    syncChannel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+    syncChannel.addEventListener('message', (event: MessageEvent<SqliteSyncMessage>) => {
+      const msg = event?.data;
+      if (!msg || msg.type !== 'DB_SAVED' || msg.tabId === tabId) return;
+      console.warn('[SQLite] Base de datos actualizada en otra pestaña:', msg);
+      if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('slep-sqlite-external-update', { detail: msg }));
       }
+    });
+  } catch (_) {
+    syncChannel = null;
+  }
+}
+
+function notifyDbSaved(): void {
+  if (!syncChannel) return;
+  try {
+    const msg: SqliteSyncMessage = { type: 'DB_SAVED', tabId, ts: Date.now() };
+    syncChannel.postMessage(msg);
+  } catch (_) {}
+}
+
+function flushDbToIdb(): void {
+  if (!isDbDirty || !dbInstance) return;
+  try {
+    const data = dbInstance.export();
+    if (typeof indexedDB !== 'undefined') {
+      setIdbBytes(STORAGE_KEY, data)
+        .then(() => {
+          notifyDbSaved();
+        })
+        .catch(() => {});
+    } else if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(data)));
+      notifyDbSaved();
+    }
+  } catch (e) {
+    console.error('Error al exportar SQLite en flush de ciclo de vida:', e);
+  }
+}
+
+// Auto-guardado de emergencia en cierre, ocultamiento o desenfoque de ventana
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeunload', flushDbToIdb);
+  window.addEventListener('pagehide', flushDbToIdb);
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      flushDbToIdb();
     }
   });
 }
@@ -175,6 +226,7 @@ export function flushPersistAsync(): Promise<void> {
         persistedVersion = targetVersion;
       }
       isDbDirty = dirtyVersion > persistedVersion;
+      notifyDbSaved();
       persistListeners.forEach(l => l('saved', timestamp));
     } catch (err: any) {
       isDbDirty = true; // Mantener dirty para reintentar si falló el I/O
