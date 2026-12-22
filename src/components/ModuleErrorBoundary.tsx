@@ -6,6 +6,38 @@ export interface ModuleErrorBoundaryProps {
   moduleName?: string;
 }
 
+const CHUNK_RELOAD_KEY = 'slep_chunk_reload_ts';
+const CHUNK_RELOAD_COOLDOWN_MS = 15000;
+
+export function isChunkLoadError(error: unknown): boolean {
+  const msg = String((error as { message?: string })?.message || error || '').toLowerCase();
+  const name = String((error as { name?: string })?.name || '').toLowerCase();
+  return (
+    name.includes('chunkloaderror') ||
+    msg.includes('failed to fetch dynamically imported module') ||
+    msg.includes('importing a module script failed') ||
+    msg.includes('error loading dynamically imported module') ||
+    msg.includes('loading chunk') ||
+    msg.includes('loading css chunk')
+  );
+}
+
+export function intentarRecargaPorNuevaVersion(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const lastTs = parseInt(window.sessionStorage.getItem(CHUNK_RELOAD_KEY) || '0', 10);
+    const now = Date.now();
+    if (now - lastTs > CHUNK_RELOAD_COOLDOWN_MS) {
+      window.sessionStorage.setItem(CHUNK_RELOAD_KEY, String(now));
+      window.location.reload();
+      return true;
+    }
+  } catch {
+    // Si sessionStorage no está disponible, no arriesgar bucle infinito
+  }
+  return false;
+}
+
 interface ModuleErrorBoundaryState {
   hasError: boolean;
   error: Error | null;
@@ -36,6 +68,9 @@ export class ModuleErrorBoundary extends React.Component<
       error,
       errorInfo
     );
+    if (isChunkLoadError(error)) {
+      intentarRecargaPorNuevaVersion();
+    }
   }
 
   private handleRetry = (): void => {
@@ -55,6 +90,7 @@ export class ModuleErrorBoundary extends React.Component<
     }
 
     const { moduleName } = this.props;
+    const esErrorNuevaVersion = isChunkLoadError(this.state.error);
     const rawMessage = this.state.error?.message?.trim() || 'Error inesperado al renderizar este módulo.';
     const summarizedMessage =
       rawMessage.length > 220 ? `${rawMessage.slice(0, 220)}…` : rawMessage;
@@ -74,13 +110,17 @@ export class ModuleErrorBoundary extends React.Component<
           </p>
 
           <h2 className="mt-1.5 text-lg font-bold text-slate-900 dark:text-slate-100">
-            {moduleName
+            {esErrorNuevaVersion
+              ? 'Hay una nueva versión disponible'
+              : moduleName
               ? `No se pudo cargar el módulo "${moduleName}"`
               : 'Ocurrió un error inesperado'}
           </h2>
 
           <p className="mt-2 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            El resto de la aplicación sigue disponible. Puedes intentar cargar nuevamente este apartado o recargar la aplicación completa.
+            {esErrorNuevaVersion
+              ? 'La plataforma se actualizó recientemente. Recarga la página para descargar los módulos más nuevos.'
+              : 'El resto de la aplicación sigue disponible. Puedes intentar cargar nuevamente este apartado o recargar la aplicación completa.'}
           </p>
 
           <div className="mt-4 rounded-xl border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/70 px-3.5 py-2.5 text-left">

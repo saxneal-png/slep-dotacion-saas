@@ -347,6 +347,8 @@ export const App: React.FC = () => {
         setModalGestionEstablecimientosAbierto(false);
         setAvisoSesionPausada(motivoMsg);
         mostrarMensaje(motivoMsg, 'error');
+      } else if ('sesionActualizada' in check && check.sesionActualizada) {
+        setSession(check.sesionActualizada as AuthSession);
       }
     };
 

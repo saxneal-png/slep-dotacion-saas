@@ -70,12 +70,7 @@ export const ColegiosAsesoradosView: React.FC<ColegiosAsesoradosViewProps> = ({
   const [config] = useState(() => cargarConfiguracionGeneral());
   const importCarteraInputRef = useRef<HTMLInputElement>(null);
 
-  const [asesorFiltro, setAsesorFiltro] = useState<string>(() => {
-    if (rol === 'asesor_uatp' && session?.usuario.nombreCompleto) {
-      return session.usuario.nombreCompleto;
-    }
-    return 'TODOS';
-  });
+  const [asesorFiltro, setAsesorFiltro] = useState<string>('TODOS');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedComuna, setSelectedComuna] = useState<string>('ALL');
   const [selectedRegimen, setSelectedRegimen] = useState<string>('ALL');

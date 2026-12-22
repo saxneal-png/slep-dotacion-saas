@@ -1668,7 +1668,9 @@ export class AuthService {
    * Verifica contra Supabase (en la nube) si la sesión activa sigue habilitada
    * o si el Super Usuario activó una pausa de revisión interna desde otro equipo.
    */
-  public static async verificarSesionRemota(session: AuthSession | null): Promise<{ valida: boolean; motivo?: string }> {
+  public static async verificarSesionRemota(
+    session: AuthSession | null
+  ): Promise<{ valida: boolean; motivo?: string; sesionActualizada?: AuthSession }> {
     const checkLocal = this.verificarSesionValida(session);
     if (!checkLocal.valida) {
       return checkLocal;
@@ -1703,7 +1705,7 @@ export class AuthService {
       const [userResp, pausaRemota] = await Promise.all([
         supabase
           .from('usuarios_sistema')
-          .select('activo, role')
+          .select('activo, role, cartera_rbds_json, asesores_supervisados_json, comunas_permitidas_json, roles_adicionales_json, rbd_asignado')
           .eq('id', session.usuario.id)
           .maybeSingle(),
         this.sincronizarEstadoPausaDesdeNube().catch(() => this.getEstadoPausaRevision())
@@ -1737,6 +1739,50 @@ export class AuthService {
           valida: false,
           motivo: 'Su cuenta ha sido deshabilitada por el administrador del sistema.'
         };
+      }
+
+      if (!userResp.error && userResp.data) {
+        const remoteCartera = parseJsonArray((userResp.data as any).cartera_rbds_json);
+        const remoteAsesores = parseJsonArray((userResp.data as any).asesores_supervisados_json);
+        const remoteComunas = parseJsonArray((userResp.data as any).comunas_permitidas_json);
+        const remoteRolesRaw = parseJsonArray((userResp.data as any).roles_adicionales_json);
+        const remoteRolesAdic = esRolNivelCentral(rolEfectivo) && remoteRolesRaw.length > 0
+          ? Array.from(new Set(remoteRolesRaw.map(r => normalizarRol(r)).filter(r => r !== rolEfectivo && esRolNivelCentral(r))))
+          : undefined;
+        const remoteRbd = (userResp.data as any).rbd_asignado && (userResp.data as any).rbd_asignado !== 'S/RBD'
+          ? String((userResp.data as any).rbd_asignado).trim()
+          : undefined;
+
+        const sameArr = (a?: string[], b?: string[]) => {
+          const sa = (a || []).join('|');
+          const sb = (b || []).join('|');
+          return sa === sb;
+        };
+
+        const cambioPerfil =
+          rolEfectivo !== normalizarRol(session.usuario.role) ||
+          !sameArr(remoteCartera, session.usuario.carteraRbds) ||
+          !sameArr(remoteAsesores, session.usuario.asesoresSupervisados) ||
+          !sameArr(remoteComunas, session.usuario.comunasPermitidas) ||
+          !sameArr(remoteRolesAdic, session.usuario.rolesAdicionales) ||
+          remoteRbd !== session.usuario.rbdAsignado;
+
+        if (cambioPerfil) {
+          const sesionActualizada: AuthSession = {
+            ...session,
+            usuario: {
+              ...session.usuario,
+              role: rolEfectivo,
+              carteraRbds: remoteCartera,
+              asesoresSupervisados: remoteAsesores,
+              comunasPermitidas: remoteComunas.length > 0 ? remoteComunas : undefined,
+              rolesAdicionales: remoteRolesAdic,
+              rbdAsignado: remoteRbd
+            }
+          };
+          localStorage.setItem(STORAGE_SESSION_KEY, JSON.stringify(sesionActualizada));
+          return { valida: true, sesionActualizada };
+        }
       }
     } catch (err) {
       console.warn('[AuthService] Aviso verificando sesión remota:', err);
