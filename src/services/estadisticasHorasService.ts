@@ -1878,3 +1878,109 @@ export function calcularEstadisticasTerritoriales(
     porColegio
   };
 }
+
+export type CategoriaExcesoContratoCalculado =
+  | 'AMBOS'
+  | 'SOLO_SUPERIOR_44'
+  | 'SOLO_SUPERIOR_REAL';
+
+export interface DocenteContratoCalculadoExcedido {
+  id: string;
+  run: string;
+  nombreCompleto: string;
+  estamento: string;
+  calidadJuridica: string;
+  rbd: string;
+  nombreColegio: string;
+  comuna: ComunaValleDiguillin;
+  contratoReal: number;
+  contratoCalculado: number;
+  excesoSobreReal: number;
+  excesoSobre44: number;
+  supera44: boolean;
+  superaContratoReal: boolean;
+  categoria: CategoriaExcesoContratoCalculado;
+  horasAulaPedagogicas: number;
+  horasNoLectivas: number;
+  horasRecreo: number;
+  horasInstitucionales: number;
+  horasColaborativo: number;
+}
+
+/**
+ * Extrae todos los docentes cuyo contrato calculado normativo supera las 44 horas legales
+ * y/o supera su contrato real vigente, reutilizando los cálculos de statsTerritoriales.
+ */
+export function extraerDocentesContratoCalculadoExcedido(
+  statsTerritoriales: EstadisticasTerritorialesHoras
+): DocenteContratoCalculadoExcedido[] {
+  const EPSILON = 0.01;
+  const resultado: DocenteContratoCalculadoExcedido[] = [];
+
+  for (const colegio of statsTerritoriales.porColegio) {
+    for (const d of colegio.desgloseDocentes) {
+      const contratoReal = Number(d.horasContrato) || 0;
+      const contratoCalculado = Number(d.horasComprometidasDocente) || 0;
+      const supera44 = contratoCalculado > 44 + EPSILON;
+      const superaContratoReal = contratoCalculado > contratoReal + EPSILON;
+
+      if (!supera44 && !superaContratoReal) continue;
+
+      const excesoSobreReal = superaContratoReal
+        ? Number((contratoCalculado - contratoReal).toFixed(2))
+        : 0;
+      const excesoSobre44 = supera44
+        ? Number((contratoCalculado - 44).toFixed(2))
+        : 0;
+      const categoria: CategoriaExcesoContratoCalculado =
+        supera44 && superaContratoReal
+          ? 'AMBOS'
+          : supera44
+          ? 'SOLO_SUPERIOR_44'
+          : 'SOLO_SUPERIOR_REAL';
+
+      resultado.push({
+        id: d.id,
+        run: d.run,
+        nombreCompleto: d.nombreCompleto,
+        estamento: d.estamento,
+        calidadJuridica: d.calidadJuridica,
+        rbd: colegio.rbd,
+        nombreColegio: colegio.nombre,
+        comuna: colegio.comuna,
+        contratoReal,
+        contratoCalculado,
+        excesoSobreReal,
+        excesoSobre44,
+        supera44,
+        superaContratoReal,
+        categoria,
+        horasAulaPedagogicas: d.horasAulaPedagogicas,
+        horasNoLectivas: d.horasNoLectivas,
+        horasRecreo: d.horasRecreo,
+        horasInstitucionales: d.horasInstitucionales,
+        horasColaborativo: d.horasColaborativo
+      });
+    }
+  }
+
+  const prioridadCategoria: Record<CategoriaExcesoContratoCalculado, number> = {
+    AMBOS: 0,
+    SOLO_SUPERIOR_44: 1,
+    SOLO_SUPERIOR_REAL: 2
+  };
+
+  resultado.sort((a, b) => {
+    const pDiff = prioridadCategoria[a.categoria] - prioridadCategoria[b.categoria];
+    if (pDiff !== 0) return pDiff;
+    if (b.contratoCalculado !== a.contratoCalculado) {
+      return b.contratoCalculado - a.contratoCalculado;
+    }
+    if (b.excesoSobreReal !== a.excesoSobreReal) {
+      return b.excesoSobreReal - a.excesoSobreReal;
+    }
+    return a.nombreCompleto.localeCompare(b.nombreCompleto, 'es');
+  });
+
+  return resultado;
+}

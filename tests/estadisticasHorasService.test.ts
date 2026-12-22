@@ -8,7 +8,9 @@ import {
   esDocenteReemplazo,
   esAsistenteReemplazo,
   filtrarCarteraPorTipoYContinuidad,
+  extraerDocentesContratoCalculadoExcedido,
   CATEGORIAS_ESCOLARES_SIN_VTF,
+  EstadisticasTerritorialesHoras,
 } from '../src/services/estadisticasHorasService';
 import {
   esDocenteEducacionEspecialPie,
@@ -1125,5 +1127,151 @@ describe('Filtro y conteo de Reemplazos en Estadísticas', () => {
     expect(stats.totalHorasContrato).toBe(79);
     expect(stats.reemplazosCount).toBe(1);
     expect(stats.reemplazosHoras).toBe(35);
+  });
+});
+
+describe('extraerDocentesContratoCalculadoExcedido', () => {
+  const crearDocenteStats = (overrides: Record<string, unknown>) => ({
+    id: 'd-base',
+    run: '11.111.111-1',
+    nombreCompleto: 'Docente Base',
+    estamento: 'DOCENTE_AULA',
+    calidadJuridica: 'CONTRATA',
+    horasContrato: 44,
+    horasAulaPedagogicas: 28,
+    horasNoLectivas: 14,
+    horasRecreo: 2,
+    horasColaborativo: 0,
+    horasSep: 0,
+    horasPie: 0,
+    horasSubvGeneral: 44,
+    horasInstitucionales: 0,
+    estaSobreasignado: false,
+    horasSepAsignadas: 0,
+    horasSepSinAsignar: 0,
+    horasPieAsignadas: 0,
+    horasPieSinAsignar: 0,
+    horasSubvGeneralSinAsignar: 0,
+    totalHorasSinAsignar: 0,
+    horasLibresDocente: 0,
+    horasComprometidasDocente: 44,
+    horasContrataDoc: 44,
+    horasTitularDoc: 0,
+    horasLibresContrataDoc: 0,
+    horasLibresTitularDoc: 0,
+    sinFuncionTotal: false,
+    esImprocedenteSepPie: false,
+    deficitSubvencionGeneral: 0,
+    ...overrides
+  });
+
+  const statsMock = {
+    porColegio: [
+      {
+        rbd: '1001',
+        nombre: 'Escuela Norte',
+        comuna: 'Chillán',
+        desgloseDocentes: [
+          crearDocenteStats({
+            id: 'd-solo-real',
+            run: '10.000.001-1',
+            nombreCompleto: 'Ana Solo Real',
+            horasContrato: 30,
+            horasComprometidasDocente: 34.5
+          }),
+          crearDocenteStats({
+            id: 'd-ok-exacto',
+            run: '10.000.002-2',
+            nombreCompleto: 'Bruno Exacto',
+            horasContrato: 44,
+            horasComprometidasDocente: 44
+          }),
+          crearDocenteStats({
+            id: 'd-ok-epsilon',
+            run: '10.000.003-3',
+            nombreCompleto: 'Carla Epsilon',
+            horasContrato: 44,
+            horasComprometidasDocente: 44.005
+          }),
+          crearDocenteStats({
+            id: 'd-solo-44',
+            run: '10.000.004-4',
+            nombreCompleto: 'Diego Solo 44',
+            horasContrato: 48,
+            horasComprometidasDocente: 46
+          }),
+          crearDocenteStats({
+            id: 'd-ambos-menor',
+            run: '10.000.005-5',
+            nombreCompleto: 'Elena Ambos Menor',
+            horasContrato: 40,
+            horasComprometidasDocente: 46
+          }),
+          crearDocenteStats({
+            id: 'd-ambos-mayor',
+            run: '10.000.006-6',
+            nombreCompleto: 'Felipe Ambos Mayor',
+            horasContrato: 44,
+            horasComprometidasDocente: 49.25
+          })
+        ]
+      }
+    ]
+  } as unknown as EstadisticasTerritorialesHoras;
+
+  it('clasifica correctamente AMBOS, SOLO_SUPERIOR_44 y SOLO_SUPERIOR_REAL excluyendo límites dentro de tolerancia', () => {
+    const res = extraerDocentesContratoCalculadoExcedido(statsMock);
+
+    expect(res).toHaveLength(4);
+    expect(res.map(r => r.id)).toEqual([
+      'd-ambos-mayor',
+      'd-ambos-menor',
+      'd-solo-44',
+      'd-solo-real'
+    ]);
+
+    const felipe = res[0];
+    expect(felipe.categoria).toBe('AMBOS');
+    expect(felipe.supera44).toBe(true);
+    expect(felipe.superaContratoReal).toBe(true);
+    expect(felipe.excesoSobre44).toBe(5.25);
+    expect(felipe.excesoSobreReal).toBe(5.25);
+
+    const elena = res[1];
+    expect(elena.categoria).toBe('AMBOS');
+    expect(elena.excesoSobre44).toBe(2);
+    expect(elena.excesoSobreReal).toBe(6);
+
+    const diego = res[2];
+    expect(diego.categoria).toBe('SOLO_SUPERIOR_44');
+    expect(diego.supera44).toBe(true);
+    expect(diego.superaContratoReal).toBe(false);
+    expect(diego.excesoSobre44).toBe(2);
+    expect(diego.excesoSobreReal).toBe(0);
+
+    const ana = res[3];
+    expect(ana.categoria).toBe('SOLO_SUPERIOR_REAL');
+    expect(ana.supera44).toBe(false);
+    expect(ana.superaContratoReal).toBe(true);
+    expect(ana.excesoSobre44).toBe(0);
+    expect(ana.excesoSobreReal).toBe(4.5);
+  });
+
+  it('devuelve arreglo vacío cuando ningún docente excede 44h ni su contrato real', () => {
+    const limpio = {
+      porColegio: [
+        {
+          rbd: '1002',
+          nombre: 'Escuela Limpia',
+          comuna: 'Bulnes',
+          desgloseDocentes: [
+            crearDocenteStats({ horasContrato: 44, horasComprometidasDocente: 40 }),
+            crearDocenteStats({ id: 'd-2', horasContrato: 30, horasComprometidasDocente: 30.01 })
+          ]
+        }
+      ]
+    } as unknown as EstadisticasTerritorialesHoras;
+
+    expect(extraerDocentesContratoCalculadoExcedido(limpio)).toEqual([]);
   });
 });

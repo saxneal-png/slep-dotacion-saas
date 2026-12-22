@@ -39,6 +39,7 @@ import {
   calcularEstadisticasTerritoriales,
   calcularEstadisticasColegio,
   filtrarCarteraPorTipoYContinuidad,
+  extraerDocentesContratoCalculadoExcedido,
   CategoriaTipoEstablecimiento,
   TODAS_LAS_CATEGORIAS_ESTABLECIMIENTO,
   EstadisticasTerritorialesHoras,
@@ -51,6 +52,7 @@ import { BrechasPieParvulariaTerritorialPanel } from '../components/estadisticas
 import { ImprocedenciasSepPieTerritorialPanel } from '../components/estadisticas/ImprocedenciasSepPieTerritorialPanel';
 import { TableroDecisionesKpiPanel } from '../components/estadisticas/TableroDecisionesKpiPanel';
 import { ReemplazosTerritorialPanel } from '../components/estadisticas/ReemplazosTerritorialPanel';
+import { SobreasignacionCalculadaPanel } from '../components/estadisticas/SobreasignacionCalculadaPanel';
 
 interface EstadisticasViewProps {
   colegios: Establecimiento[];
@@ -125,6 +127,7 @@ const VISTAS_MODO_VALIDAS = new Set([
   'consolidado_nomina',
   'brechas_pie_parvularia',
   'improcedencias_sep_pie',
+  'sobreasignacion_calculada',
   'reemplazos'
 ]);
 
@@ -135,6 +138,7 @@ type VistaModoEstadisticas =
   | 'consolidado_nomina'
   | 'brechas_pie_parvularia'
   | 'improcedencias_sep_pie'
+  | 'sobreasignacion_calculada'
   | 'reemplazos';
 
 export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
@@ -250,6 +254,12 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
     );
   }, [carteraFiltrada]);
 
+  // Docentes cuyo contrato calculado supera 44h y/o supera el contrato real
+  const docentesContratoCalculadoExcedido = useMemo(
+    () => extraerDocentesContratoCalculadoExcedido(statsTerritoriales),
+    [statsTerritoriales]
+  );
+
   // Estadísticas Intra-Escuela del Colegio Activo
   const statsColegioActivo = useMemo(() => {
     if (!colegioActivo) return null;
@@ -322,7 +332,7 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
             )}
 
             {/* Segmented Control de Nivel: Territorial vs Intra-Escuela */}
-            <div className="bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 flex items-center">
+            <div className="bg-slate-100 dark:bg-slate-800 p-1 rounded-xl border border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-0.5">
               <button
                 type="button"
                 onClick={() => setVistaModo('territorial')}
@@ -394,6 +404,28 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
               >
                 <AlertTriangle className="w-3.5 h-3.5" />
                 <span>Improcedencias PIE/SEP</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setVistaModo('sobreasignacion_calculada')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  vistaModo === 'sobreasignacion_calculada'
+                    ? 'bg-red-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-700'
+                }`}
+                title="Docentes cuyo contrato calculado supera las 44h legales y/o su contrato real"
+              >
+                <Scale className="w-3.5 h-3.5" />
+                <span>Calc. &gt;44h / &gt;Real</span>
+                <span
+                  className={`ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+                    vistaModo === 'sobreasignacion_calculada'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-200'
+                  }`}
+                >
+                  {docentesContratoCalculadoExcedido.length}
+                </span>
               </button>
               <button
                 type="button"
@@ -486,12 +518,49 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
           </div>
 
           <div className="text-[11px] text-slate-400 font-mono">
-            {vistaModo === 'territorial' || vistaModo === 'tablero_decisiones'
+            {vistaModo === 'territorial' ||
+            vistaModo === 'tablero_decisiones' ||
+            vistaModo === 'sobreasignacion_calculada'
               ? carteraFiltrada.colegiosFiltrados.length
               : colegios.length} establecimientos • {statsTerritoriales.totalDocentesPlanta} docentes • {statsTerritoriales.asistentesTerritorio.totalAsistentes} asistentes
           </div>
         </div>
       </div>
+
+      {/* ========================================================================= */}
+      {/* MODO 7: DOCENTES CON CONTRATO CALCULADO > 44H Y/O > CONTRATO REAL         */}
+      {/* ========================================================================= */}
+      {vistaModo === 'sobreasignacion_calculada' && (
+        <div className="space-y-6 animate-in fade-in duration-200">
+          <FiltroCarteraTerritorialBar
+            categoriasSeleccionadas={categoriasSeleccionadas}
+            onChangeCategorias={setCategoriasSeleccionadas}
+            incluirNoContinuidad={incluirNoContinuidad}
+            onChangeIncluirNoContinuidad={setIncluirNoContinuidad}
+            conteosPorCategoria={carteraFiltrada.conteosPorCategoria}
+            conteoNoContinuidadDocentes={carteraFiltrada.conteoNoContinuidadDocentes}
+            horasNoContinuidadDocentes={carteraFiltrada.horasNoContinuidadDocentes}
+            conteoNoContinuidadAsistentes={carteraFiltrada.conteoNoContinuidadAsistentes}
+            horasNoContinuidadAsistentes={carteraFiltrada.horasNoContinuidadAsistentes}
+            incluirReemplazos={incluirReemplazos}
+            onChangeIncluirReemplazos={setIncluirReemplazos}
+            conteoReemplazosDocentes={carteraFiltrada.conteoReemplazosDocentes}
+            horasReemplazosDocentes={carteraFiltrada.horasReemplazosDocentes}
+            conteoReemplazosAsistentes={carteraFiltrada.conteoReemplazosAsistentes}
+            horasReemplazosAsistentes={carteraFiltrada.horasReemplazosAsistentes}
+          />
+          <SobreasignacionCalculadaPanel
+            docentesExcedidos={docentesContratoCalculadoExcedido}
+            colegios={carteraFiltrada.colegiosFiltrados}
+            periodoActivo={periodoActivo}
+            comunaFiltroInicial={comunaFiltro}
+            onAbrirColegio={est => {
+              onSelectColegio(est);
+              onNavegarColegio?.(est, { tab: 'docentes' });
+            }}
+          />
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* MODO 6: DETALLE DE FUNCIONARIOS EN REEMPLAZO                              */}
