@@ -1063,6 +1063,24 @@ export class SupabaseDotacionService {
   }
 
   // Docentes
+  /**
+   * Actualiza `establecimientos.updated_at` en Supabase para que otros clientes detecten
+   * cambios en docentes, asignaciones o asistentes durante el chequeo condicional.
+   */
+  private static async marcarEstablecimientoActualizado(rbds: string[]): Promise<void> {
+    if (!isSupabaseEnabled()) return;
+    const unicos = Array.from(new Set(rbds.map(r => String(r || '').trim()).filter(Boolean)));
+    if (unicos.length === 0) return;
+    try {
+      await supabase
+        .from('establecimientos')
+        .update({ updated_at: new Date().toISOString() })
+        .in('rbd', unicos);
+    } catch {
+      // No bloquear la escritura principal si el timestamp no se pudo actualizar
+    }
+  }
+
   static async guardarDocente(docente: Docente): Promise<void> {
     if (!isSupabaseEnabled()) return;
     await this.asegurarEstablecimientosExisten([docente.rbd]);
@@ -1077,7 +1095,10 @@ export class SupabaseDotacionService {
     const maxAttempts = 4;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const { error } = await supabase.from('docentes').upsert(payload, { onConflict: 'id' });
-      if (!error) return;
+      if (!error) {
+        await this.marcarEstablecimientoActualizado([docente.rbd]);
+        return;
+      }
 
       if (attempt < maxAttempts - 1) {
         const stripper = this.handleDocenteMissingColumnError(error);
@@ -1124,12 +1145,17 @@ export class SupabaseDotacionService {
         throw new Error(this.formatSupabaseError('guardarDocentesBatch', error, slice.map(d => d.rbd)));
       }
     }
+    await this.marcarEstablecimientoActualizado(docentes.map(d => d.rbd));
   }
 
   static async eliminarDocente(id: string): Promise<void> {
     if (!isSupabaseEnabled()) return;
-    const { error } = await supabase.from('docentes').delete().eq('id', id);
-    if (error) console.error('Error Supabase eliminarDocente:', error);
+    const { data, error } = await supabase.from('docentes').delete().eq('id', id).select('rbd');
+    if (error) {
+      console.error('Error Supabase eliminarDocente:', error);
+    } else if (data && data.length > 0) {
+      await this.marcarEstablecimientoActualizado(data.map((r: any) => r.rbd));
+    }
   }
 
   // Asignaciones Horarias
@@ -1141,6 +1167,7 @@ export class SupabaseDotacionService {
       console.error('Error Supabase guardarAsignacion:', error);
       throw new Error(this.formatSupabaseError('guardarAsignacion', error, [asignacion.rbd]));
     }
+    await this.marcarEstablecimientoActualizado([asignacion.rbd]);
   }
 
   static async guardarAsignacionesBatch(asignaciones: AsignacionHoraria[]): Promise<void> {
@@ -1155,12 +1182,19 @@ export class SupabaseDotacionService {
         throw new Error(this.formatSupabaseError('guardarAsignacionesBatch', error, asignaciones.map(a => a.rbd)));
       }
     }
+    await this.marcarEstablecimientoActualizado(asignaciones.map(a => a.rbd));
   }
 
   static async eliminarAsignacion(id: string): Promise<void> {
     if (!isSupabaseEnabled()) return;
-    const { error } = await supabase.from('asignaciones_horarias').delete().eq('id', id);
-    if (error) console.error('Error Supabase eliminarAsignacion:', error);
+    const { data, error } = await supabase.from('asignaciones_horarias').delete().eq('id', id).select('rbd');
+    if (error) {
+      console.error('Error Supabase eliminarAsignacion:', error);
+      throw new Error(this.formatSupabaseError('eliminarAsignacion', error, []));
+    }
+    if (data && data.length > 0) {
+      await this.marcarEstablecimientoActualizado(data.map((r: any) => r.rbd));
+    }
   }
 
   // Asistentes de la Educación
@@ -1213,6 +1247,7 @@ export class SupabaseDotacionService {
       .delete()
       .eq('rbd', cleanRbd)
       .eq('periodo', periodo);
+    await this.marcarEstablecimientoActualizado([cleanRbd]);
   }
 
   static async eliminarAsistentesColegioPeriodo(rbd: string, periodo: number = 2027): Promise<void> {
@@ -2025,10 +2060,14 @@ export class SupabaseDotacionService {
           if (r.id) list.push(r.id);
           idsPorRbd.set(rbdKey, list);
         }
-        for (const [rbdKey, ids] of idsPorRbd.entries()) {
-          if (ids.length > 0) {
+        // Podar asignaciones de todos los RBDs válidos en la nube (incluidos los que quedaron en 0 asignaciones)
+        for (const rbdValido of rbdsValidosRemotos) {
+          const ids = idsPorRbd.get(rbdValido);
+          if (ids && ids.length > 0) {
             const ph = ids.map(() => '?').join(',');
-            db.run(`DELETE FROM asignaciones_horarias WHERE rbd = ? AND periodo = ? AND id NOT IN (${ph})`, [rbdKey, periodo, ...ids]);
+            db.run(`DELETE FROM asignaciones_horarias WHERE rbd = ? AND periodo = ? AND id NOT IN (${ph})`, [rbdValido, periodo, ...ids]);
+          } else {
+            db.run('DELETE FROM asignaciones_horarias WHERE rbd = ? AND periodo = ?', [rbdValido, periodo]);
           }
         }
         const asignaciones = rowsValidos.map(mapAsignacionFromDb);

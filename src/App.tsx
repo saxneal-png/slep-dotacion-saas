@@ -582,7 +582,7 @@ export const App: React.FC = () => {
               const lastSync = parseInt(localStorage.getItem(syncKey) || '0', 10);
               const now = Date.now();
               const tieneDatosLocales = allDocs.length > 0 && allCursos.length > 0;
-              const intervaloExpirado = (now - lastSync) > 20 * 60 * 1000;
+              const intervaloExpirado = (now - lastSync) > 2 * 60 * 1000; // 2 minutos de caché local para reflejar cambios rápidamente
 
               if (forceCloudSync || !tieneDatosLocales || intervaloExpirado) {
                 await SupabaseDotacionService.descargarTodaLaCarteraDesdeSupabase(p);
@@ -616,7 +616,7 @@ export const App: React.FC = () => {
             const lastSync = parseInt(localStorage.getItem(syncKey) || '0', 10);
             const now = Date.now();
             const tieneDatosLocales = allDocs.length > 0 && allCursos.length > 0;
-            const intervaloExpirado = (now - lastSync) > 20 * 60 * 1000; // 20 minutos de caché local
+            const intervaloExpirado = (now - lastSync) > 2 * 60 * 1000; // 2 minutos de caché local para reflejar cambios rápidamente
 
             if (forceCloudSync || !tieneDatosLocales || intervaloExpirado) {
               await SupabaseDotacionService.descargarTodaLaCarteraDesdeSupabase(p);

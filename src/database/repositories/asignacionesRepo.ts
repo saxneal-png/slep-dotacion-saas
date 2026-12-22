@@ -258,9 +258,12 @@ export async function guardarAsignacion(a: AsignacionHoraria, skipCloudSync: boo
   ]);
   persistDb();
   if (!skipCloudSync) {
-    SupabaseDotacionService.guardarAsignacion({ ...a, periodo: asigPeriodo }).catch(err =>
-      console.warn('[asignacionesRepo] Aviso sincronizando con Supabase:', err)
-    );
+    SupabaseDotacionService.guardarAsignacion({ ...a, periodo: asigPeriodo }).catch(err => {
+      console.warn('[asignacionesRepo] Aviso sincronizando con Supabase:', err);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('slep:cloud_sync_error', { detail: { op: 'guardarAsignacion', error: err } }));
+      }
+    });
   }
 }
 
@@ -356,9 +359,12 @@ export async function guardarAsignacionesBatch(asignaciones: AsignacionHoraria[]
     db.run("COMMIT;");
     persistDb();
     if (!skipCloudSync) {
-      SupabaseDotacionService.guardarAsignacionesBatch(asignaciones).catch(err =>
-        console.warn('[asignacionesRepo] Aviso sincronizando lote con Supabase:', err)
-      );
+      SupabaseDotacionService.guardarAsignacionesBatch(asignaciones).catch(err => {
+        console.warn('[asignacionesRepo] Aviso sincronizando lote con Supabase:', err);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('slep:cloud_sync_error', { detail: { op: 'guardarAsignacionesBatch', error: err } }));
+        }
+      });
     }
   } catch (err) {
     db.run("ROLLBACK;");
@@ -370,9 +376,12 @@ export async function eliminarAsignacion(id: string): Promise<void> {
   const db = await getDb();
   db.run("DELETE FROM asignaciones_horarias WHERE id = ?", [id]);
   persistDb();
-  SupabaseDotacionService.eliminarAsignacion(id).catch(err =>
-    console.warn('[asignacionesRepo] Aviso eliminando en Supabase:', err)
-  );
+  SupabaseDotacionService.eliminarAsignacion(id).catch(err => {
+    console.warn('[asignacionesRepo] Aviso eliminando en Supabase:', err);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('slep:cloud_sync_error', { detail: { op: 'eliminarAsignacion', error: err } }));
+    }
+  });
 }
 
 /**
