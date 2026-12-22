@@ -24,7 +24,8 @@ import {
   UserCheck,
   HeartHandshake,
   Award,
-  Target
+  Target,
+  Repeat
 } from 'lucide-react';
 import {
   Establecimiento,
@@ -49,6 +50,7 @@ import { ConsolidadorMasterView } from './ConsolidadorMasterView';
 import { BrechasPieParvulariaTerritorialPanel } from '../components/estadisticas/BrechasPieParvulariaTerritorialPanel';
 import { ImprocedenciasSepPieTerritorialPanel } from '../components/estadisticas/ImprocedenciasSepPieTerritorialPanel';
 import { TableroDecisionesKpiPanel } from '../components/estadisticas/TableroDecisionesKpiPanel';
+import { ReemplazosTerritorialPanel } from '../components/estadisticas/ReemplazosTerritorialPanel';
 
 interface EstadisticasViewProps {
   colegios: Establecimiento[];
@@ -122,7 +124,8 @@ const VISTAS_MODO_VALIDAS = new Set([
   'intra_escuela',
   'consolidado_nomina',
   'brechas_pie_parvularia',
-  'improcedencias_sep_pie'
+  'improcedencias_sep_pie',
+  'reemplazos'
 ]);
 
 type VistaModoEstadisticas =
@@ -131,7 +134,8 @@ type VistaModoEstadisticas =
   | 'intra_escuela'
   | 'consolidado_nomina'
   | 'brechas_pie_parvularia'
-  | 'improcedencias_sep_pie';
+  | 'improcedencias_sep_pie'
+  | 'reemplazos';
 
 export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
   colegios,
@@ -391,6 +395,27 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
                 <AlertTriangle className="w-3.5 h-3.5" />
                 <span>Improcedencias PIE/SEP</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setVistaModo('reemplazos')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                  vistaModo === 'reemplazos'
+                    ? 'bg-amber-600 text-white shadow-sm'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Repeat className="w-3.5 h-3.5" />
+                <span>Reemplazos</span>
+                <span
+                  className={`ml-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-mono ${
+                    vistaModo === 'reemplazos'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200'
+                  }`}
+                >
+                  {carteraFiltrada.conteoReemplazosDocentes + carteraFiltrada.conteoReemplazosAsistentes}
+                </span>
+              </button>
             </div>
 
             <button
@@ -467,6 +492,25 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* ========================================================================= */}
+      {/* MODO 6: DETALLE DE FUNCIONARIOS EN REEMPLAZO                              */}
+      {/* ========================================================================= */}
+      {vistaModo === 'reemplazos' && (
+        <div className="animate-in fade-in duration-200">
+          <ReemplazosTerritorialPanel
+            colegios={colegios}
+            docentes={todosLosDocentes}
+            asistentes={todosLosAsistentes}
+            periodoActivo={periodoActivo}
+            comunaFiltroInicial={comunaFiltro}
+            onAbrirColegio={est => {
+              onSelectColegio(est);
+              onNavegarColegio?.(est);
+            }}
+          />
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* MODO 5: IMPROCEDENCIAS FINANCIERAS PIE / SEP EN EL TERRITORIO            */}
