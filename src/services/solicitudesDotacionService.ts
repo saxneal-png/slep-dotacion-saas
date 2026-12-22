@@ -1457,7 +1457,7 @@ export async function sincronizarSolicitudesDesdeNomina(params?: {
   const periodo = params?.periodo || 2027;
   const rbdFiltro = params?.rbd?.trim();
   const estByRbd = new Map((params?.establecimientos || []).map(e => [e.rbd, e]));
-  const actor = params?.usuarioActor || 'sincronizacion_nomina';
+  const actor = 'sincronizacion_nomina';
 
   await pullSolicitudesDesdeSupabase(periodo, rbdFiltro);
 

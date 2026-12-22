@@ -191,16 +191,15 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
       const comuna = s.comuna || colegiosByRbd.get(s.rbd)?.comuna || '';
       if (filtroComuna !== 'TODAS' && comuna !== filtroComuna) return false;
       if (filtroEfecto !== 'TODOS') {
-        const afectaHoras =
-          s.tipoMovimiento === 'AUMENTO_HORAS' ||
-          s.tipoMovimiento === 'DISMINUCION_HORAS' ||
-          s.tipoMovimiento === 'CONTRATO_NUEVO';
-        if (!afectaHoras) return false;
         const tieneNomina = horasNominaPorId.has(s.funcionarioId);
         if (filtroEfecto === 'SIN_FICHA') {
           if (tieneNomina) return false;
         } else {
-          if (!tieneNomina) return false;
+          const afectaHoras =
+            s.tipoMovimiento === 'AUMENTO_HORAS' ||
+            s.tipoMovimiento === 'DISMINUCION_HORAS' ||
+            s.tipoMovimiento === 'CONTRATO_NUEVO';
+          if (!afectaHoras || !tieneNomina) return false;
           const horasActuales = Number(horasNominaPorId.get(s.funcionarioId) || 0);
           const esEfectiva = Math.abs(horasActuales - Number(s.horasSolicitadas || 0)) < 0.01;
           if (filtroEfecto === 'EFECTIVA' && !esEfectiva) return false;
@@ -753,6 +752,9 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
                             afectaHoras &&
                             horasActuales !== null &&
                             Math.abs(horasActuales - Number(sol.horasSolicitadas || 0)) < 0.01;
+                          const esAutoSincronizada =
+                            sol.creadoPor === 'sincronizacion_nomina' ||
+                            (sol.justificacionEscuela || '').startsWith('Propuesta GDP registrada en nómina');
                           const fechaCorta = sol.createdAt
                             ? new Date(sol.createdAt).toLocaleDateString('es-CL', {
                                 day: '2-digit',
@@ -763,15 +765,15 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
 
                           return (
                             <div className="space-y-1">
-                              {afectaHoras ? (
-                                !tieneNomina ? (
-                                  <span
-                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[9px] font-bold text-slate-600"
-                                    title="No se encontró la ficha actual en la nómina cargada."
-                                  >
-                                    Sin ficha en nómina
-                                  </span>
-                                ) : efectivaEnEstadistica ? (
+                              {!tieneNomina ? (
+                                <span
+                                  className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-50 border border-rose-200 text-[9px] font-bold text-rose-800"
+                                  title="No se encontró la ficha actual en la nómina de la escuela (posiblemente eliminada o con cambio de ID)."
+                                >
+                                  Sin ficha en nómina
+                                </span>
+                              ) : afectaHoras ? (
+                                efectivaEnEstadistica ? (
                                   <span
                                     className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[9px] font-bold text-emerald-800"
                                     title={`La nómina escolar ya marca ${horasActuales}h, por lo que este cambio ya impacta los totales de Estadísticas.`}
@@ -791,13 +793,22 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
                                   Sin impacto en horas contrato
                                 </span>
                               )}
-                              <div
-                                className="text-[10px] text-slate-600 truncate max-w-[180px]"
-                                title={`Registrado/sincronizado por: ${sol.creadoPor || 'Sin registro'}${fechaCorta ? ` · ${fechaCorta}` : ''}`}
-                              >
-                                <span className="font-semibold text-slate-500">Por:</span>{' '}
-                                <span className="font-mono">{sol.creadoPor || 'Sin registro'}</span>
-                              </div>
+                              {esAutoSincronizada ? (
+                                <div
+                                  className="text-[10px] text-slate-500 italic"
+                                  title="Solicitud autogenerada al sincronizar la nómina escolar. No indica que el usuario que abrió la bandeja haya solicitado el cambio."
+                                >
+                                  Auto-sincronizada desde nómina
+                                </div>
+                              ) : (
+                                <div
+                                  className="text-[10px] text-slate-600 truncate max-w-[180px]"
+                                  title={`Registrado por: ${sol.creadoPor || 'Sin registro'}${fechaCorta ? ` · ${fechaCorta}` : ''}`}
+                                >
+                                  <span className="font-semibold text-slate-500">Por:</span>{' '}
+                                  <span className="font-mono">{sol.creadoPor || 'Sin registro'}</span>
+                                </div>
+                              )}
                               {fechaCorta && (
                                 <div className="text-[9px] text-slate-400 tabular-nums">{fechaCorta}</div>
                               )}
