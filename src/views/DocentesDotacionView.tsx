@@ -1093,6 +1093,7 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
                 <option value="TODOS">Todas las Calidades</option>
                 <option value="TITULAR">Solo Titulares</option>
                 <option value="CONTRATA">Solo Contratas</option>
+                <option value="REEMPLAZANTE">Reemplazo</option>
                 <option value="POSTULANDO_A_TITULARIDAD">Postulando a Titularidad</option>
               </select>
             </div>
@@ -1433,18 +1434,31 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
                       <div className="font-medium text-slate-700 text-[11px]">
                         {d.estamento.replace('_', ' ')}
                       </div>
-                      <div className="flex items-center justify-center gap-1 mt-0.5 text-[10px] text-slate-500">
-                        <span className={`px-1.5 py-0.2 rounded font-semibold ${
+                      <div className="flex flex-col items-center justify-center gap-0.5 mt-0.5 text-[10px] text-slate-500">
+                        <span className={`px-1.5 py-0.5 rounded font-semibold ${
                           d.calidadJuridica === 'TITULAR' 
                             ? 'bg-emerald-100 text-emerald-800' 
                             : d.calidadJuridica === 'CONTRATA'
                             ? 'bg-amber-100 text-amber-800'
                             : d.calidadJuridica === 'REEMPLAZANTE'
-                            ? 'bg-sky-100 text-sky-800'
+                            ? 'bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700'
                             : 'bg-purple-100 text-purple-800'
                         }`}>
-                          {d.calidadJuridica === 'POSTULANDO_A_TITULARIDAD' ? 'Post. Titularidad' : d.calidadJuridica === 'REEMPLAZANTE' ? 'Reemplazante' : d.calidadJuridica}
+                          {d.calidadJuridica === 'POSTULANDO_A_TITULARIDAD' ? 'Post. Titularidad' : d.calidadJuridica === 'REEMPLAZANTE' ? 'Reemplazo' : d.calidadJuridica}
                         </span>
+                        {d.calidadJuridica === 'REEMPLAZANTE' && d.reemplazoDeRun && (() => {
+                          const runTarget = normalizarRut(d.reemplazoDeRun);
+                          const titular = docentes.find(x => normalizarRut(x.run) === runTarget);
+                          const etiqueta = titular ? `${titular.nombres} ${titular.apellidos}`.trim() : d.reemplazoDeRun;
+                          return (
+                            <span
+                              className="text-[9px] text-amber-700 dark:text-amber-400 font-medium max-w-[140px] truncate"
+                              title={`Reemplaza a: ${etiqueta} (${d.reemplazoDeRun})`}
+                            >
+                              Reemplaza a: {etiqueta}
+                            </span>
+                          );
+                        })()}
                       </div>
                     </td>
 
@@ -1741,6 +1755,7 @@ export const DocentesDotacionView: React.FC<DocentesDotacionViewProps> = ({
         editingDoc={editingDoc}
         rbd={colegio.rbd}
         periodoActivo={periodoActivo}
+        docentesEstablecimiento={docentes}
         todosLosDocentes={todosLosDocentes}
         todosLosColegios={todosLosColegios}
         todasLasAsignaciones={todasLasAsignaciones}

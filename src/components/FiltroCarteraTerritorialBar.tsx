@@ -1,5 +1,5 @@
 import React from 'react';
-import { Building2, Check, Filter, UserMinus } from 'lucide-react';
+import { Building2, Check, Filter, Repeat, UserMinus } from 'lucide-react';
 import {
   CategoriaTipoEstablecimiento,
   CATEGORIAS_ESCOLARES_SIN_VTF,
@@ -16,6 +16,12 @@ interface FiltroCarteraTerritorialBarProps {
   horasNoContinuidadDocentes: number;
   conteoNoContinuidadAsistentes?: number;
   horasNoContinuidadAsistentes?: number;
+  incluirReemplazos?: boolean;
+  onChangeIncluirReemplazos?: (incluir: boolean) => void;
+  conteoReemplazosDocentes?: number;
+  horasReemplazosDocentes?: number;
+  conteoReemplazosAsistentes?: number;
+  horasReemplazosAsistentes?: number;
 }
 
 const OPCIONES_TIPO: Array<{
@@ -36,7 +42,13 @@ export const FiltroCarteraTerritorialBar: React.FC<FiltroCarteraTerritorialBarPr
   conteoNoContinuidadDocentes,
   horasNoContinuidadDocentes,
   conteoNoContinuidadAsistentes = 0,
-  horasNoContinuidadAsistentes = 0
+  horasNoContinuidadAsistentes = 0,
+  incluirReemplazos = true,
+  onChangeIncluirReemplazos,
+  conteoReemplazosDocentes = 0,
+  horasReemplazosDocentes = 0,
+  conteoReemplazosAsistentes = 0,
+  horasReemplazosAsistentes = 0
 }) => {
   const toggleCategoria = (cat: CategoriaTipoEstablecimiento) => {
     if (categoriasSeleccionadas.includes(cat)) {
@@ -60,6 +72,9 @@ export const FiltroCarteraTerritorialBar: React.FC<FiltroCarteraTerritorialBarPr
 
   const totalNoContinuidadHrs = horasNoContinuidadDocentes + horasNoContinuidadAsistentes;
   const totalNoContinuidadPers = conteoNoContinuidadDocentes + conteoNoContinuidadAsistentes;
+
+  const totalReemplazosHrs = horasReemplazosDocentes + horasReemplazosAsistentes;
+  const totalReemplazosPers = conteoReemplazosDocentes + conteoReemplazosAsistentes;
 
   return (
     <div className="bg-white dark:bg-slate-900/90 px-4 py-3 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
@@ -141,8 +156,8 @@ export const FiltroCarteraTerritorialBar: React.FC<FiltroCarteraTerritorialBarPr
         </div>
       </div>
 
-      {/* Toggle de Proyección: Incluir o excluir "No Continuidad" */}
-      <div className="flex items-center justify-between xl:justify-end gap-2 pt-2 xl:pt-0 border-t xl:border-t-0 border-slate-100 dark:border-slate-800">
+      {/* Toggles de Proyección: No Continuidad y Reemplazos */}
+      <div className="flex flex-wrap items-center justify-between xl:justify-end gap-2 pt-2 xl:pt-0 border-t xl:border-t-0 border-slate-100 dark:border-slate-800">
         <label
           className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer select-none transition-all ${
             incluirNoContinuidad
@@ -171,6 +186,28 @@ export const FiltroCarteraTerritorialBar: React.FC<FiltroCarteraTerritorialBarPr
             <Filter className="w-3 h-3" />
             Excluidas -{totalNoContinuidadHrs.toLocaleString('es-CL')}h
           </span>
+        )}
+        {onChangeIncluirReemplazos && (
+          <label
+            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer select-none transition-all ${
+              incluirReemplazos
+                ? 'bg-orange-50/70 dark:bg-orange-950/40 text-orange-900 dark:text-orange-200 border-orange-300 dark:border-orange-700'
+                : 'bg-teal-50/70 dark:bg-teal-950/40 text-teal-900 dark:text-teal-200 border-teal-300 dark:border-teal-700'
+            }`}
+            title="Marca o desmarca si deseas incluir en los totales a los funcionarios de reemplazo (docentes REEMPLAZANTE y asistentes marcados como reemplazo)."
+          >
+            <input
+              type="checkbox"
+              checked={incluirReemplazos}
+              onChange={e => onChangeIncluirReemplazos(e.target.checked)}
+              className="w-3.5 h-3.5 rounded accent-orange-600 cursor-pointer"
+            />
+            <Repeat className="w-3.5 h-3.5 shrink-0" />
+            <span>{incluirReemplazos ? 'Incluir Reemplazos' : 'Sin Reemplazos'}</span>
+            <span className="px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900/80 text-[10px] font-mono border border-current/20">
+              ({totalReemplazosPers} pers. · {totalReemplazosHrs.toLocaleString('es-CL')} hrs)
+            </span>
+          </label>
         )}
       </div>
     </div>

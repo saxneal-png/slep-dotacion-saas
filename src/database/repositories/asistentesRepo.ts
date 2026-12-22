@@ -63,7 +63,9 @@ export function mapRowToAsistente(row: any[]): AsistenteEducacion {
     tipoVacante: row[42] ? (String(row[42]) as AsistenteEducacion['tipoVacante']) : undefined,
     justificacionVacante: row[43] ? String(row[43]) : undefined,
     estadoNecesidad: row[44] ? (String(row[44]) as AsistenteEducacion['estadoNecesidad']) : undefined,
-    motivoEstadoNecesidad: row[45] ? String(row[45]) : undefined
+    motivoEstadoNecesidad: row[45] ? String(row[45]) : undefined,
+    esReemplazo: Boolean(row[46]),
+    reemplazoDeRun: row[47] ? String(row[47]) : undefined
   };
 }
 
@@ -77,7 +79,8 @@ const ASISTENTE_SELECT_COLS = `
   accion_pme_sep, horas_pro_retencion, descripcion_funcion_gdp, estado_sancion_gdp, horas_aprobadas_gdp,
   situacion_final_gdp, observaciones_director, observaciones_slep, horas_honorarios,
   es_vtf, funcion_vtf, grupo_jisc_id, hora_ingreso_turno, hora_salida_turno,
-  es_vacante_nn, tipo_vacante, justificacion_vacante, estado_necesidad, motivo_estado_necesidad
+  es_vacante_nn, tipo_vacante, justificacion_vacante, estado_necesidad, motivo_estado_necesidad,
+  es_reemplazo, reemplazo_de_run
 `;
 
 export function listarAsistentesSync(db: Database, rbd: string, periodo: number = 2027): AsistenteEducacion[] {
@@ -223,8 +226,9 @@ export function guardarAsistenteSync(db: Database, a: AsistenteEducacion): void 
       accion_pme_sep, horas_pro_retencion, descripcion_funcion_gdp, estado_sancion_gdp, horas_aprobadas_gdp,
       situacion_final_gdp, observaciones_director, observaciones_slep, horas_honorarios,
       es_vtf, funcion_vtf, grupo_jisc_id, hora_ingreso_turno, hora_salida_turno,
-      es_vacante_nn, tipo_vacante, justificacion_vacante, estado_necesidad, motivo_estado_necesidad
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      es_vacante_nn, tipo_vacante, justificacion_vacante, estado_necesidad, motivo_estado_necesidad,
+      es_reemplazo, reemplazo_de_run
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run([
     a.id,
@@ -272,7 +276,9 @@ export function guardarAsistenteSync(db: Database, a: AsistenteEducacion): void 
     a.tipoVacante || null,
     a.justificacionVacante || null,
     a.estadoNecesidad || null,
-    a.motivoEstadoNecesidad || null
+    a.motivoEstadoNecesidad || null,
+    a.esReemplazo ? 1 : 0,
+    a.reemplazoDeRun || null
   ]);
   stmt.free();
 }
@@ -343,8 +349,9 @@ export function guardarAsistentesBatchSync(
         accion_pme_sep, horas_pro_retencion, descripcion_funcion_gdp, estado_sancion_gdp, horas_aprobadas_gdp,
         situacion_final_gdp, observaciones_director, observaciones_slep, horas_honorarios,
         es_vtf, funcion_vtf, grupo_jisc_id, hora_ingreso_turno, hora_salida_turno,
-        es_vacante_nn, tipo_vacante, justificacion_vacante, estado_necesidad, motivo_estado_necesidad
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        es_vacante_nn, tipo_vacante, justificacion_vacante, estado_necesidad, motivo_estado_necesidad,
+        es_reemplazo, reemplazo_de_run
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     for (const a of asistentes) {
@@ -412,7 +419,9 @@ export function guardarAsistentesBatchSync(
         a.tipoVacante || null,
         a.justificacionVacante || null,
         a.estadoNecesidad || null,
-        a.motivoEstadoNecesidad || null
+        a.motivoEstadoNecesidad || null,
+        a.esReemplazo ? 1 : 0,
+        a.reemplazoDeRun || null
       ]);
     }
     delDupStmt.free();

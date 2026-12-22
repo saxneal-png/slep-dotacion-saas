@@ -115,6 +115,7 @@ export function formatearHaExactas(ha: number, incluirSufijo: boolean = true): s
 
 const ESTADISTICAS_VISTA_MODO_KEY = 'slep_estadisticas_vista_modo';
 const ESTADISTICAS_INCLUIR_NOCONT_KEY = 'slep_estadisticas_incluir_no_continuidad';
+const ESTADISTICAS_INCLUIR_REEMPLAZOS_KEY = 'slep_estadisticas_incluir_reemplazos';
 const VISTAS_MODO_VALIDAS = new Set([
   'territorial',
   'tablero_decisiones',
@@ -177,6 +178,16 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
     }
     return true;
   });
+  const [incluirReemplazos, setIncluirReemplazos] = useState<boolean>(() => {
+    try {
+      const saved = sessionStorage.getItem(ESTADISTICAS_INCLUIR_REEMPLAZOS_KEY);
+      if (saved === 'false') return false;
+      if (saved === 'true') return true;
+    } catch {
+      // Ignorar si sessionStorage no está disponible
+    }
+    return true;
+  });
 
   useEffect(() => {
     try {
@@ -194,6 +205,14 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
     }
   }, [incluirNoContinuidad]);
 
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(ESTADISTICAS_INCLUIR_REEMPLAZOS_KEY, String(incluirReemplazos));
+    } catch {
+      // Ignorar si sessionStorage no está disponible
+    }
+  }, [incluirReemplazos]);
+
   const carteraFiltrada = useMemo(() => {
     return filtrarCarteraPorTipoYContinuidad({
       colegios,
@@ -203,6 +222,7 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
       asistentes: todosLosAsistentes,
       categoriasSeleccionadas,
       incluirNoContinuidad,
+      incluirReemplazos,
     });
   }, [
     colegios,
@@ -212,6 +232,7 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
     todosLosAsistentes,
     categoriasSeleccionadas,
     incluirNoContinuidad,
+    incluirReemplazos,
   ]);
 
   // Estadísticas Territoriales Calculadas (según filtro de tipo de establecimiento y No Continuidad)
@@ -524,6 +545,12 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
             horasNoContinuidadDocentes={carteraFiltrada.horasNoContinuidadDocentes}
             conteoNoContinuidadAsistentes={carteraFiltrada.conteoNoContinuidadAsistentes}
             horasNoContinuidadAsistentes={carteraFiltrada.horasNoContinuidadAsistentes}
+            incluirReemplazos={incluirReemplazos}
+            onChangeIncluirReemplazos={setIncluirReemplazos}
+            conteoReemplazosDocentes={carteraFiltrada.conteoReemplazosDocentes}
+            horasReemplazosDocentes={carteraFiltrada.horasReemplazosDocentes}
+            conteoReemplazosAsistentes={carteraFiltrada.conteoReemplazosAsistentes}
+            horasReemplazosAsistentes={carteraFiltrada.horasReemplazosAsistentes}
           />
           <TableroDecisionesKpiPanel
             statsTerritoriales={statsTerritoriales}
@@ -559,6 +586,12 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
             horasNoContinuidadDocentes={carteraFiltrada.horasNoContinuidadDocentes}
             conteoNoContinuidadAsistentes={carteraFiltrada.conteoNoContinuidadAsistentes}
             horasNoContinuidadAsistentes={carteraFiltrada.horasNoContinuidadAsistentes}
+            incluirReemplazos={incluirReemplazos}
+            onChangeIncluirReemplazos={setIncluirReemplazos}
+            conteoReemplazosDocentes={carteraFiltrada.conteoReemplazosDocentes}
+            horasReemplazosDocentes={carteraFiltrada.horasReemplazosDocentes}
+            conteoReemplazosAsistentes={carteraFiltrada.conteoReemplazosAsistentes}
+            horasReemplazosAsistentes={carteraFiltrada.horasReemplazosAsistentes}
           />
           {/* ENFOQUE 1: CONSOLIDADO PERSONAL SLEP */}
           {enfoqueEstamento === 'consolidado' && (

@@ -66,6 +66,20 @@ export function esPropuestaNoContinuidad(propuestaGdp?: string): boolean {
   return /\bno\s+continuidad\b/.test(norm);
 }
 
+/**
+ * Detecta si un docente es de reemplazo según su calidad jurídica.
+ */
+export function esDocenteReemplazo(docente: Pick<Docente, 'calidadJuridica'>): boolean {
+  return docente.calidadJuridica === 'REEMPLAZANTE';
+}
+
+/**
+ * Detecta si un asistente de la educación es de reemplazo.
+ */
+export function esAsistenteReemplazo(asistente: Pick<AsistenteEducacion, 'esReemplazo'>): boolean {
+  return asistente.esReemplazo === true;
+}
+
 export interface ResultadoFiltroCartera {
   colegiosFiltrados: Establecimiento[];
   rbdsPermitidos: Set<string>;
@@ -78,11 +92,16 @@ export interface ResultadoFiltroCartera {
   horasNoContinuidadDocentes: number;
   conteoNoContinuidadAsistentes: number;
   horasNoContinuidadAsistentes: number;
+  conteoReemplazosDocentes: number;
+  horasReemplazosDocentes: number;
+  conteoReemplazosAsistentes: number;
+  horasReemplazosAsistentes: number;
 }
 
 /**
  * Filtra establecimientos, cursos, docentes, asignaciones y asistentes según los tipos
- * de establecimiento seleccionados y la inclusión/exclusión de funcionarios con "No Continuidad".
+ * de establecimiento seleccionados y la inclusión/exclusión de funcionarios con "No Continuidad"
+ * y/o de "Reemplazo".
  */
 export function filtrarCarteraPorTipoYContinuidad(params: {
   colegios: Establecimiento[];
@@ -92,6 +111,7 @@ export function filtrarCarteraPorTipoYContinuidad(params: {
   asistentes: AsistenteEducacion[];
   categoriasSeleccionadas: CategoriaTipoEstablecimiento[];
   incluirNoContinuidad: boolean;
+  incluirReemplazos?: boolean;
 }): ResultadoFiltroCartera {
   const {
     colegios,
@@ -100,7 +120,8 @@ export function filtrarCarteraPorTipoYContinuidad(params: {
     asignaciones,
     asistentes,
     categoriasSeleccionadas,
-    incluirNoContinuidad
+    incluirNoContinuidad,
+    incluirReemplazos = true
   } = params;
 
   const conteosPorCategoria: Record<CategoriaTipoEstablecimiento, number> = {
@@ -123,37 +144,57 @@ export function filtrarCarteraPorTipoYContinuidad(params: {
 
   let conteoNoContinuidadDocentes = 0;
   let horasNoContinuidadDocentes = 0;
+  let conteoReemplazosDocentes = 0;
+  let horasReemplazosDocentes = 0;
   const docentesFiltrados: Docente[] = [];
   const docentesPermitidosIds = new Set<string>();
 
   for (const d of docentes) {
     if (!rbdsPermitidos.has(d.rbd)) continue;
-    if (esPropuestaNoContinuidad(d.propuestaGdp)) {
+    const esNoCont = esPropuestaNoContinuidad(d.propuestaGdp);
+    const esReemp = esDocenteReemplazo(d);
+    if (esNoCont) {
       conteoNoContinuidadDocentes++;
       horasNoContinuidadDocentes += Number(d.horasContrato) || 0;
-      if (!incluirNoContinuidad) continue;
     }
+    if (esReemp) {
+      conteoReemplazosDocentes++;
+      horasReemplazosDocentes += Number(d.horasContrato) || 0;
+    }
+    if (!incluirNoContinuidad && esNoCont) continue;
+    if (!incluirReemplazos && esReemp) continue;
     docentesFiltrados.push(d);
     docentesPermitidosIds.add(d.id);
   }
 
   let conteoNoContinuidadAsistentes = 0;
   let horasNoContinuidadAsistentes = 0;
+  let conteoReemplazosAsistentes = 0;
+  let horasReemplazosAsistentes = 0;
   const asistentesFiltrados: AsistenteEducacion[] = [];
 
   for (const a of asistentes) {
     if (!rbdsPermitidos.has(a.rbd)) continue;
-    if (esPropuestaNoContinuidad(a.propuestaGdp)) {
+    const esNoCont = esPropuestaNoContinuidad(a.propuestaGdp);
+    const esReemp = esAsistenteReemplazo(a);
+    if (esNoCont) {
       conteoNoContinuidadAsistentes++;
       horasNoContinuidadAsistentes += Number(a.horasContrato) || 0;
-      if (!incluirNoContinuidad) continue;
     }
+    if (esReemp) {
+      conteoReemplazosAsistentes++;
+      horasReemplazosAsistentes += Number(a.horasContrato) || 0;
+    }
+    if (!incluirNoContinuidad && esNoCont) continue;
+    if (!incluirReemplazos && esReemp) continue;
     asistentesFiltrados.push(a);
   }
 
   const cursosFiltrados = cursos.filter(c => rbdsPermitidos.has(c.rbd));
   const asignacionesFiltradas = asignaciones.filter(
-    a => rbdsPermitidos.has(a.rbd) && (incluirNoContinuidad || docentesPermitidosIds.has(a.docenteId))
+    a =>
+      rbdsPermitidos.has(a.rbd) &&
+      ((incluirNoContinuidad && incluirReemplazos) || docentesPermitidosIds.has(a.docenteId))
   );
 
   return {
@@ -167,7 +208,11 @@ export function filtrarCarteraPorTipoYContinuidad(params: {
     conteoNoContinuidadDocentes,
     horasNoContinuidadDocentes,
     conteoNoContinuidadAsistentes,
-    horasNoContinuidadAsistentes
+    horasNoContinuidadAsistentes,
+    conteoReemplazosDocentes,
+    horasReemplazosDocentes,
+    conteoReemplazosAsistentes,
+    horasReemplazosAsistentes
   };
 }
 
@@ -194,6 +239,10 @@ export interface EstadisticasAsistentesColegio {
   subvencionGeneralHoras: number;
   sepHoras: number;
   pieHoras: number;
+
+  // Reemplazos
+  reemplazosCount: number;
+  reemplazosHoras: number;
 
   // Indicadores
   ratioAlumnosPorAuxiliar: number;
@@ -581,6 +630,8 @@ export function calcularEstadisticasAsistentesColegio(
   let subvGenHoras = 0;
   let sepHoras = 0;
   let pieHoras = 0;
+  let reemplazosCount = 0;
+  let reemplazosHoras = 0;
 
   let tienePsicologo = false;
   let tieneTrabajadorSocial = false;
@@ -618,6 +669,11 @@ export function calcularEstadisticasAsistentesColegio(
   for (const a of asistentesActivos) {
     const hrs = Number(a.horasContrato) || 0;
     totalHoras += hrs;
+
+    if (esAsistenteReemplazo(a)) {
+      reemplazosCount++;
+      reemplazosHoras += hrs;
+    }
 
     const fuentes = normalizarFuentesFinanciamientoAsistente(
       hrs,
@@ -699,6 +755,8 @@ export function calcularEstadisticasAsistentesColegio(
     subvencionGeneralHoras: subvGenHoras,
     sepHoras,
     pieHoras,
+    reemplazosCount,
+    reemplazosHoras,
     ratioAlumnosPorAuxiliar: ratioAux,
     duplaPsicosocial: {
       tienePsicologo,

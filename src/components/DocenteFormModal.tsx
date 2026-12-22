@@ -63,6 +63,7 @@ interface DocenteFormModalProps {
   editingDoc: Docente | null;
   rbd: string;
   periodoActivo?: number;
+  docentesEstablecimiento?: Docente[];
   todosLosDocentes?: Docente[];
   todosLosColegios?: Establecimiento[];
   todasLasAsignaciones?: AsignacionHoraria[];
@@ -75,6 +76,7 @@ export const DocenteFormModal: React.FC<DocenteFormModalProps> = ({
   editingDoc,
   rbd,
   periodoActivo = 2026,
+  docentesEstablecimiento = [],
   todosLosDocentes = [],
   todosLosColegios = [],
   todasLasAsignaciones
@@ -84,6 +86,7 @@ export const DocenteFormModal: React.FC<DocenteFormModalProps> = ({
   const [apellidos, setApellidos] = useState('');
   const [titulo, setTitulo] = useState('');
   const [calidadJuridica, setCalidadJuridica] = useState<CalidadJuridicaDocente>('TITULAR');
+  const [reemplazoDeRun, setReemplazoDeRun] = useState<string>('');
   const [estamento, setEstamento] = useState<EstamentoDocente>('DOCENTE_AULA');
   const [horasContrato, setHorasContrato] = useState(44);
   const [asignaturaPrincipal, setAsignaturaPrincipal] = useState('Lenguaje y Comunicación');
@@ -149,6 +152,7 @@ export const DocenteFormModal: React.FC<DocenteFormModalProps> = ({
       setApellidos(editingDoc.apellidos || '');
       setTitulo(editingDoc.titulo || '');
       setCalidadJuridica(editingDoc.calidadJuridica || 'TITULAR');
+      setReemplazoDeRun(editingDoc.reemplazoDeRun || '');
       setEstamento(editingDoc.estamento || 'DOCENTE_AULA');
       setHorasContrato(editingDoc.horasContrato || 44);
       setAsignaturaPrincipal(editingDoc.asignaturaPrincipal || 'Lenguaje y Comunicación');
@@ -232,6 +236,7 @@ export const DocenteFormModal: React.FC<DocenteFormModalProps> = ({
       setApellidos('');
       setTitulo('');
       setCalidadJuridica('TITULAR');
+      setReemplazoDeRun('');
       setEstamento('DOCENTE_AULA');
       setHorasContrato(44);
       setAsignaturaPrincipal('Lenguaje y Comunicación');
@@ -333,6 +338,7 @@ export const DocenteFormModal: React.FC<DocenteFormModalProps> = ({
       apellidos: apellidos.trim(),
       titulo: titulo.trim() || undefined,
       calidadJuridica,
+      reemplazoDeRun: calidadJuridica === 'REEMPLAZANTE' && reemplazoDeRun.trim() ? reemplazoDeRun.trim() : undefined,
       estamento,
       horasContrato: Number(horasContrato),
       horasSubvencionGeneralTitular: Number(horasSubvGeneralTitular) || 0,
@@ -649,6 +655,7 @@ export const DocenteFormModal: React.FC<DocenteFormModalProps> = ({
                 >
                   <option value="TITULAR">Titular</option>
                   <option value="CONTRATA">Contrata</option>
+                  <option value="REEMPLAZANTE">Reemplazo (Licencia / Suplencia)</option>
                   <option value="POSTULANDO_A_TITULARIDAD">Postulando a Titularidad</option>
                 </select>
               </div>
@@ -664,6 +671,62 @@ export const DocenteFormModal: React.FC<DocenteFormModalProps> = ({
                 />
               </div>
             </div>
+
+            {calidadJuridica === 'REEMPLAZANTE' && (
+              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 space-y-2.5">
+                <div className="flex items-center gap-1.5 font-bold text-amber-900 dark:text-amber-200 text-xs">
+                  <Users className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  <span>A quién reemplaza</span>
+                </div>
+                <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90">
+                  Selecciona un docente del establecimiento o ingresa directamente el RUN de quien se reemplaza (licencia médica, suplencia o permiso).
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-amber-900 dark:text-amber-200 mb-1">
+                      Seleccionar Docente del Establecimiento
+                    </label>
+                    <select
+                      value={
+                        docentesEstablecimiento.some(
+                          (doc) => doc.id !== editingDoc?.id && doc.run && doc.run === reemplazoDeRun
+                        )
+                          ? reemplazoDeRun
+                          : ''
+                      }
+                      onChange={e => {
+                        if (e.target.value) {
+                          setReemplazoDeRun(e.target.value);
+                        }
+                      }}
+                      className="w-full px-3 py-2 border border-amber-300 dark:border-amber-700 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-xs font-medium"
+                    >
+                      <option value="">-- Seleccionar docente --</option>
+                      {docentesEstablecimiento
+                        .filter(doc => doc.id !== editingDoc?.id)
+                        .sort((a, b) => `${a.apellidos} ${a.nombres}`.localeCompare(`${b.apellidos} ${b.nombres}`))
+                        .map(doc => (
+                          <option key={doc.id} value={doc.run}>
+                            {doc.apellidos} {doc.nombres} ({doc.run})
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-amber-900 dark:text-amber-200 mb-1">
+                      RUN de quien reemplaza
+                    </label>
+                    <input
+                      type="text"
+                      value={reemplazoDeRun}
+                      onChange={e => setReemplazoDeRun(e.target.value)}
+                      placeholder="Ej: 12.345.678-9"
+                      className="w-full px-3 py-2 border border-amber-300 dark:border-amber-700 rounded-lg focus:ring-2 focus:ring-amber-500 focus:outline-none bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 font-mono text-xs"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Switch Artículo 69 y Switch Autorización Docente */}
             <div className="pt-2 border-t border-slate-200/80 space-y-2">

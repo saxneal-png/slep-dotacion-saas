@@ -22,6 +22,7 @@ import { parsearAsistentesSige } from '../services/sigeAsistentesParser';
 import { exportarLevantamientoIndividualExcel } from '../services/analizador/asistentesLevantamientoExporter';
 import { usePermisos } from '../security/PermisosContext';
 import { evaluarTopeTerritorialAsistente } from '../services/auditoriaDocenteService';
+import { normalizarRut } from '../utils/rutUtils';
 
 export interface AsistentesDotacionViewProps {
   colegio: Establecimiento;
@@ -161,6 +162,8 @@ export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
       } else if (filtroContrato === 'HONORARIOS') {
         const hHon = (a.horasHonorarios || 0);
         if (hHon <= 0) return false;
+      } else if (filtroContrato === 'REEMPLAZO') {
+        if (a.esReemplazo !== true) return false;
       }
 
       return true;
@@ -190,6 +193,8 @@ export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
       esTecnicoParvulo: false,
       esAuxiliarServicio: false,
       esInspectorPatio: false,
+      esReemplazo: false,
+      reemplazoDeRun: '',
       activo: true
     });
     setConfirmarExcesoTerritorial(false);
@@ -335,6 +340,10 @@ export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
       esTecnicoParvulo: !!asistenteEdicion.esTecnicoParvulo,
       esAuxiliarServicio: !!asistenteEdicion.esAuxiliarServicio,
       esInspectorPatio: !!asistenteEdicion.esInspectorPatio,
+      esReemplazo: Boolean(asistenteEdicion.esReemplazo),
+      reemplazoDeRun: asistenteEdicion.esReemplazo && asistenteEdicion.reemplazoDeRun?.trim()
+        ? asistenteEdicion.reemplazoDeRun.trim()
+        : undefined,
       observaciones: asistenteEdicion.observaciones?.trim(),
       fechaInicioContrato: asistenteEdicion.fechaInicioContrato || undefined,
       fechaTerminoContrato: asistenteEdicion.fechaTerminoContrato || undefined,
@@ -665,6 +674,7 @@ export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
             <option value="INDEFINIDO">Indefinido</option>
             <option value="PLAZO_FIJO">Plazo Fijo</option>
             <option value="HONORARIOS">Honorarios</option>
+            <option value="REEMPLAZO">Reemplazo</option>
           </select>
         </div>
 
@@ -810,6 +820,28 @@ export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
                         <div className="text-[11px] font-mono text-slate-400 mt-0.5">
                           {a.run || 'Sin RUN'}
                         </div>
+                        {a.esReemplazo && (
+                          <div className="mt-1 flex flex-col items-start gap-0.5">
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-900 border border-amber-300 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-700">
+                              Reemplazo
+                            </span>
+                            {a.reemplazoDeRun && (() => {
+                              const runTarget = normalizarRut(a.reemplazoDeRun);
+                              const titular = asistentes.find(x => normalizarRut(x.run) === runTarget);
+                              const etiqueta = titular
+                                ? `${titular.nombres} ${titular.apellidos}`.trim()
+                                : a.reemplazoDeRun;
+                              return (
+                                <span
+                                  className="text-[10px] text-amber-700 dark:text-amber-400 font-medium max-w-[180px] truncate"
+                                  title={`Reemplaza a: ${etiqueta} (${a.reemplazoDeRun})`}
+                                >
+                                  Reemplaza a: {etiqueta}
+                                </span>
+                              );
+                            })()}
+                          </div>
+                        )}
                       </td>
 
                       {/* Cargo / Función */}
@@ -1292,7 +1324,85 @@ export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
               )}
 
               {/* Flags operacionales */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-2">
+              <div className="space-y-3 pt-2">
+                <label className="flex items-center gap-3 p-3 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 cursor-pointer hover:bg-amber-50 dark:hover:bg-amber-950/50 transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(asistenteEdicion.esReemplazo)}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setAsistenteEdicion({
+                        ...asistenteEdicion,
+                        esReemplazo: checked,
+                        reemplazoDeRun: checked ? (asistenteEdicion.reemplazoDeRun || '') : ''
+                      });
+                    }}
+                    className="w-4 h-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                  />
+                  <div>
+                    <span className="text-xs font-bold text-amber-900 dark:text-amber-200 block">
+                      Categoría contractual: Reemplazo
+                    </span>
+                    <span className="text-[11px] text-amber-800/90 dark:text-amber-300/90">
+                      Marcar si este asistente cubre licencia médica, permiso o suplencia de otro funcionario.
+                    </span>
+                  </div>
+                </label>
+
+                {asistenteEdicion.esReemplazo && (
+                  <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 space-y-2.5">
+                    <div className="flex items-center gap-1.5 font-bold text-amber-900 dark:text-amber-200 text-xs">
+                      <Users className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                      <span>A quién reemplaza</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-amber-900 dark:text-amber-200 mb-1">
+                          Seleccionar Asistente del Establecimiento
+                        </label>
+                        <select
+                          value={
+                            asistentes.some(
+                              (as) => as.id !== asistenteEdicion.id && as.run && as.run === asistenteEdicion.reemplazoDeRun
+                            )
+                              ? asistenteEdicion.reemplazoDeRun
+                              : ''
+                          }
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              setAsistenteEdicion({ ...asistenteEdicion, reemplazoDeRun: e.target.value });
+                            }
+                          }}
+                          className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500 font-medium"
+                        >
+                          <option value="">-- Seleccionar asistente --</option>
+                          {asistentes
+                            .filter((as) => as.id !== asistenteEdicion.id)
+                            .sort((a, b) => `${a.apellidos} ${a.nombres}`.localeCompare(`${b.apellidos} ${b.nombres}`))
+                            .map((as) => (
+                              <option key={as.id} value={as.run}>
+                                {as.apellidos} {as.nombres} ({as.run})
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-amber-900 dark:text-amber-200 mb-1">
+                          RUN de quien reemplaza
+                        </label>
+                        <input
+                          type="text"
+                          value={asistenteEdicion.reemplazoDeRun || ''}
+                          onChange={(e) => setAsistenteEdicion({ ...asistenteEdicion, reemplazoDeRun: e.target.value })}
+                          placeholder="Ej: 12.345.678-9"
+                          className="w-full px-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-slate-900 dark:text-white focus:ring-2 focus:ring-amber-500 font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
@@ -1348,6 +1458,7 @@ export const AsistentesDotacionView: React.FC<AsistentesDotacionViewProps> = ({
                   />
                   <span>Inspector de Patio</span>
                 </label>
+                </div>
               </div>
 
               {/* Sección Desplegable: Parámetros GDP & Contrato Oficial DEP */}

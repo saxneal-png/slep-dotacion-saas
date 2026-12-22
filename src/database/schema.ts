@@ -228,6 +228,8 @@ CREATE TABLE IF NOT EXISTS asistentes_educacion (
   situacion_final_gdp TEXT DEFAULT 'Vigente',
   observaciones_director TEXT,
   observaciones_slep TEXT,
+  es_reemplazo INTEGER DEFAULT 0,
+  reemplazo_de_run TEXT,
   FOREIGN KEY (rbd) REFERENCES establecimientos(rbd)
 );
 
@@ -685,7 +687,9 @@ const EXTRA_COLUMNS_BY_TABLE: Record<string, ReadonlyArray<readonly [string, str
     ['tipo_vacante', 'TEXT'],
     ['justificacion_vacante', 'TEXT'],
     ['estado_necesidad', 'TEXT'],
-    ['motivo_estado_necesidad', 'TEXT']
+    ['motivo_estado_necesidad', 'TEXT'],
+    ['es_reemplazo', 'INTEGER DEFAULT 0'],
+    ['reemplazo_de_run', 'TEXT']
   ],
   usuarios_sistema: [
     ['debe_cambiar_password', 'INTEGER DEFAULT 0'],

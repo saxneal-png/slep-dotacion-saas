@@ -7,7 +7,7 @@ export type EstamentoAsistente =
   | 'AUXILIAR'
   | 'PARADOCENTE_INSPECTORIA';
 
-export type CalidadContratoAsistente = 'INDEFINIDO' | 'PLAZO_FIJO' | 'MIXTO';
+export type CalidadContratoAsistente = 'INDEFINIDO' | 'PLAZO_FIJO' | 'MIXTO' | 'REEMPLAZO';
 
 export interface AsistenteEducacion {
   id: string;
@@ -67,6 +67,9 @@ export interface AsistenteEducacion {
   justificacionVacante?: string;
   estadoNecesidad?: 'BORRADOR' | 'ENVIADA' | 'CANCELADA';
   motivoEstadoNecesidad?: string;
+  // Categoría Reemplazo y vínculo
+  esReemplazo?: boolean;
+  reemplazoDeRun?: string;
 }
 
 export interface AsistenteResumenEstamento {

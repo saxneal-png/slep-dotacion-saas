@@ -5,6 +5,8 @@ import {
   calcularEstadisticasAsistentesColegio,
   clasificarCategoriaEstablecimiento,
   esPropuestaNoContinuidad,
+  esDocenteReemplazo,
+  esAsistenteReemplazo,
   filtrarCarteraPorTipoYContinuidad,
   CATEGORIAS_ESCOLARES_SIN_VTF,
 } from '../src/services/estadisticasHorasService';
@@ -957,5 +959,171 @@ describe('Indicadores ejecutivos de decisión (Holgura Contrata vs Titular, Desa
 
     expect(stats.totalDocentes).toBe(1);
     expect(stats.horasContratoTotal).toBe(44);
+  });
+});
+
+describe('Filtro y conteo de Reemplazos en Estadísticas', () => {
+  const colegio: Establecimiento = {
+    id: 'col-reemp',
+    rbd: '9001',
+    nombre: 'Escuela Prueba Reemplazos',
+    comuna: 'Chillán',
+    regimen: 'JEC',
+    porcentajePrioritarios: 60
+  };
+
+  const cursos: CursoSae[] = [
+    {
+      id: 'cur-reemp-1',
+      rbd: '9001',
+      nivel: '1° Básico',
+      letra: 'A',
+      regimen: 'JEC',
+      cupoSae: 35,
+      matriculaProyectada: 28
+    }
+  ];
+
+  const docentes: Docente[] = [
+    {
+      id: 'd-tit',
+      rbd: '9001',
+      run: '10.111.111-1',
+      nombres: 'Elena',
+      apellidos: 'Titular',
+      calidadJuridica: 'TITULAR',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 44,
+      horasSubvencionGeneralTitular: 44
+    },
+    {
+      id: 'd-reemp',
+      rbd: '9001',
+      run: '10.222.222-2',
+      nombres: 'Tomás',
+      apellidos: 'Reemplazo',
+      calidadJuridica: 'REEMPLAZANTE',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 30,
+      horasSubvencionGeneralContrata: 30
+    },
+    {
+      id: 'd-reemp-nocont',
+      rbd: '9001',
+      run: '10.333.333-3',
+      nombres: 'Sofía',
+      apellidos: 'ReempNoCont',
+      calidadJuridica: 'REEMPLAZANTE',
+      estamento: 'DOCENTE_AULA',
+      horasContrato: 20,
+      propuestaGdp: 'No Continuidad'
+    }
+  ];
+
+  const asignaciones: AsignacionHoraria[] = [
+    {
+      id: 'asig-tit',
+      rbd: '9001',
+      cursoId: 'cur-reemp-1',
+      docenteId: 'd-tit',
+      asignatura: 'Lenguaje y Comunicación',
+      horasPedagogicasAula: 8
+    },
+    {
+      id: 'asig-reemp',
+      rbd: '9001',
+      cursoId: 'cur-reemp-1',
+      docenteId: 'd-reemp',
+      asignatura: 'Matemática',
+      horasPedagogicasAula: 6
+    }
+  ];
+
+  const asistentes: AsistenteEducacion[] = [
+    {
+      id: 'a-fijo',
+      rbd: '9001',
+      periodo: 2027,
+      run: '11.444.444-4',
+      nombres: 'Luis',
+      apellidos: 'Planta',
+      cargoFuncion: 'Inspector',
+      estamento: 'ADMINISTRATIVO',
+      horasContrato: 44,
+      horasSubvencionGeneralIndefinido: 44,
+      activo: true
+    },
+    {
+      id: 'a-reemp',
+      rbd: '9001',
+      periodo: 2027,
+      run: '11.555.555-5',
+      nombres: 'Camila',
+      apellidos: 'Reemplazo',
+      cargoFuncion: 'Técnico en Párvulos',
+      estamento: 'TECNICO',
+      horasContrato: 35,
+      horasSubvencionGeneralPlazoFijo: 35,
+      esReemplazo: true,
+      activo: true
+    }
+  ];
+
+  it('esDocenteReemplazo y esAsistenteReemplazo identifican correctamente a los reemplazos', () => {
+    expect(esDocenteReemplazo(docentes[0])).toBe(false);
+    expect(esDocenteReemplazo(docentes[1])).toBe(true);
+    expect(esAsistenteReemplazo(asistentes[0])).toBe(false);
+    expect(esAsistenteReemplazo(asistentes[1])).toBe(true);
+    expect(esAsistenteReemplazo({ esReemplazo: undefined })).toBe(false);
+  });
+
+  it('filtrarCarteraPorTipoYContinuidad incluye reemplazos por defecto y los excluye cuando incluirReemplazos=false', () => {
+    const conReemplazos = filtrarCarteraPorTipoYContinuidad({
+      colegios: [colegio],
+      cursos,
+      docentes,
+      asignaciones,
+      asistentes,
+      categoriasSeleccionadas: ['ESCUELA'],
+      incluirNoContinuidad: true,
+      incluirReemplazos: true
+    });
+
+    expect(conReemplazos.docentesFiltrados.map(d => d.id)).toEqual(['d-tit', 'd-reemp', 'd-reemp-nocont']);
+    expect(conReemplazos.asistentesFiltrados.map(a => a.id)).toEqual(['a-fijo', 'a-reemp']);
+    expect(conReemplazos.asignacionesFiltradas.map(a => a.id)).toEqual(['asig-tit', 'asig-reemp']);
+    expect(conReemplazos.conteoReemplazosDocentes).toBe(2);
+    expect(conReemplazos.horasReemplazosDocentes).toBe(50);
+    expect(conReemplazos.conteoReemplazosAsistentes).toBe(1);
+    expect(conReemplazos.horasReemplazosAsistentes).toBe(35);
+
+    const sinReemplazos = filtrarCarteraPorTipoYContinuidad({
+      colegios: [colegio],
+      cursos,
+      docentes,
+      asignaciones,
+      asistentes,
+      categoriasSeleccionadas: ['ESCUELA'],
+      incluirNoContinuidad: true,
+      incluirReemplazos: false
+    });
+
+    expect(sinReemplazos.docentesFiltrados.map(d => d.id)).toEqual(['d-tit']);
+    expect(sinReemplazos.asistentesFiltrados.map(a => a.id)).toEqual(['a-fijo']);
+    expect(sinReemplazos.asignacionesFiltradas.map(a => a.id)).toEqual(['asig-tit']);
+    expect(sinReemplazos.conteoReemplazosDocentes).toBe(2);
+    expect(sinReemplazos.horasReemplazosDocentes).toBe(50);
+    expect(sinReemplazos.conteoReemplazosAsistentes).toBe(1);
+    expect(sinReemplazos.horasReemplazosAsistentes).toBe(35);
+    expect(sinReemplazos.conteoNoContinuidadDocentes).toBe(1);
+    expect(sinReemplazos.horasNoContinuidadDocentes).toBe(20);
+  });
+
+  it('calcularEstadisticasAsistentesColegio reporta reemplazosCount y reemplazosHoras', () => {
+    const stats = calcularEstadisticasAsistentesColegio(colegio, asistentes, 28);
+    expect(stats.totalAsistentes).toBe(2);
+    expect(stats.totalHorasContrato).toBe(79);
+    expect(stats.reemplazosCount).toBe(1);
+    expect(stats.reemplazosHoras).toBe(35);
   });
 });

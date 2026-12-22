@@ -229,7 +229,7 @@ export function mapCursoFromDb(row: any): CursoSae {
  * (p. ej. POSTULANDO_A_TITULARIDAD) se envía como CONTRATA y su valor real se
  * preserva en metadatos dentro de funciones_no_aula_json para no perder información.
  */
-const CALIDADES_REMOTAS_PERMITIDAS = new Set(['TITULAR', 'CONTRATA']);
+const CALIDADES_REMOTAS_PERMITIDAS = new Set(['TITULAR', 'CONTRATA', 'REEMPLAZANTE']);
 
 /** Redondea horas a entero para columnas INTEGER de PostgreSQL (evita error 22P02). */
 function toIntHoras(v: any): number {
@@ -325,7 +325,8 @@ export function mapDocenteToDb(
     horas_aprobadas_gdp: docente.horasAprobadasGdp || 0,
     situacion_final_gdp: docente.situacionFinalGdp || 'Vigente',
     observaciones_director: docente.observacionesDirector || null,
-    observaciones_slep: docente.observacionesSlep || null
+    observaciones_slep: docente.observacionesSlep || null,
+    reemplazo_de_run: docente.reemplazoDeRun || null
   };
 
   if (incluirColumnaRequiere) {
@@ -440,6 +441,7 @@ export function mapDocenteFromDb(row: any): Docente {
     situacionFinalGdp: row.situacion_final_gdp || undefined,
     observacionesDirector: row.observaciones_director || undefined,
     observacionesSlep: row.observaciones_slep || undefined,
+    reemplazoDeRun: row.reemplazo_de_run || undefined,
     esVacanteNn: Boolean(row.es_vacante_nn),
     tipoVacante: row.tipo_vacante ? (String(row.tipo_vacante) as Docente['tipoVacante']) : undefined,
     justificacionVacante: row.justificacion_vacante ? String(row.justificacion_vacante) : undefined,
@@ -563,6 +565,8 @@ export function mapAsistenteToDb(ast: AsistenteEducacion) {
     situacion_final_gdp: ast.situacionFinalGdp || 'Vigente',
     observaciones_director: ast.observacionesDirector || null,
     observaciones_slep: ast.observacionesSlep || null,
+    es_reemplazo: Boolean(ast.esReemplazo),
+    reemplazo_de_run: ast.reemplazoDeRun || null,
     ...(ast.esVacanteNn !== undefined ? { es_vacante_nn: Boolean(ast.esVacanteNn) } : {}),
     ...(ast.tipoVacante ? { tipo_vacante: ast.tipoVacante } : {}),
     ...(ast.justificacionVacante ? { justificacion_vacante: ast.justificacionVacante } : {}),
@@ -620,6 +624,8 @@ export function mapAsistenteFromDb(row: any): AsistenteEducacion {
     situacionFinalGdp: row.situacion_final_gdp || undefined,
     observacionesDirector: row.observaciones_director || undefined,
     observacionesSlep: row.observaciones_slep || undefined,
+    esReemplazo: Boolean(row.es_reemplazo),
+    reemplazoDeRun: row.reemplazo_de_run || undefined,
     esVacanteNn: Boolean(row.es_vacante_nn),
     tipoVacante: row.tipo_vacante ? (String(row.tipo_vacante) as AsistenteEducacion['tipoVacante']) : undefined,
     justificacionVacante: row.justificacion_vacante ? String(row.justificacion_vacante) : undefined,
