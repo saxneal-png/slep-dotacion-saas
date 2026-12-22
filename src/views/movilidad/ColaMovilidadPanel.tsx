@@ -50,6 +50,11 @@ export interface ColaMovilidadPanelProps {
   onChangeFiltroEstamentoCol1: (val: string) => void;
   filtroTipoEscuelaRemanente: string;
   onChangeFiltroTipoEscuelaRemanente: (val: string) => void;
+  filtroEscuelaCol1: string;
+  onChangeFiltroEscuelaCol1: (val: string) => void;
+  escuelasDisponibles: Establecimiento[];
+  filtroComunaCol1: string;
+  onChangeFiltroComunaCol1: (val: string) => void;
   colegiosByRbd: Map<string, Establecimiento>;
   docentesById: Map<string, Docente>;
   comunasDisponibles: string[];
@@ -109,6 +114,11 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
   onChangeFiltroEstamentoCol1,
   filtroTipoEscuelaRemanente,
   onChangeFiltroTipoEscuelaRemanente,
+  filtroEscuelaCol1,
+  onChangeFiltroEscuelaCol1,
+  escuelasDisponibles,
+  filtroComunaCol1,
+  onChangeFiltroComunaCol1,
   colegiosByRbd,
   docentesById,
   comunasDisponibles,
@@ -172,6 +182,58 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
           <span>1. Cola de Movilidad &amp; Egresos</span>
         </h2>
         {cargando && <RefreshCw className="w-3.5 h-3.5 text-slate-400 animate-spin" />}
+      </div>
+
+      {/* Filtro Transversal por Comuna */}
+      <div className="flex items-center gap-2">
+        <select
+          value={filtroComunaCol1}
+          onChange={e => onChangeFiltroComunaCol1(e.target.value)}
+          className="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] font-semibold bg-slate-50 border border-slate-300 rounded-xl"
+          title="Filtrar cola por comuna de la escuela de origen"
+        >
+          <option value="TODAS">Comuna: Todas</option>
+          {comunasDisponibles.map(c => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        {filtroComunaCol1 !== 'TODAS' && (
+          <button
+            type="button"
+            onClick={() => onChangeFiltroComunaCol1('TODAS')}
+            className="px-2 py-1 text-[10px] font-bold text-slate-600 hover:text-slate-900 bg-slate-100 rounded-lg"
+          >
+            Limpiar
+          </button>
+        )}
+      </div>
+
+      {/* Filtro Transversal por Escuela */}
+      <div className="flex items-center gap-2">
+        <select
+          value={filtroEscuelaCol1}
+          onChange={e => onChangeFiltroEscuelaCol1(e.target.value)}
+          className="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] font-semibold bg-slate-50 border border-slate-300 rounded-xl"
+          title="Filtrar cola por escuela de origen"
+        >
+          <option value="TODAS">Escuela: Todas</option>
+          {escuelasDisponibles.map(c => (
+            <option key={c.rbd} value={c.rbd}>
+              {c.nombre} ({c.rbd})
+            </option>
+          ))}
+        </select>
+        {filtroEscuelaCol1 !== 'TODAS' && (
+          <button
+            type="button"
+            onClick={() => onChangeFiltroEscuelaCol1('TODAS')}
+            className="px-2 py-1 text-[10px] font-bold text-slate-600 hover:text-slate-900 bg-slate-100 rounded-lg"
+          >
+            Limpiar
+          </button>
+        )}
       </div>
 
       {/* Filtro Transversal por Estamento */}

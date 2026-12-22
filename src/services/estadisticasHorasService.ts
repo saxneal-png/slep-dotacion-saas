@@ -70,7 +70,7 @@ export function esPropuestaNoContinuidad(propuestaGdp?: string): boolean {
  * Detecta si un docente es de reemplazo según su calidad jurídica.
  */
 export function esDocenteReemplazo(docente: Pick<Docente, 'calidadJuridica'>): boolean {
-  return docente.calidadJuridica === 'REEMPLAZANTE';
+  return String(docente.calidadJuridica || '').toUpperCase() === 'REEMPLAZANTE';
 }
 
 /**
@@ -285,6 +285,7 @@ export interface EstadisticasColegioHoras {
 
   // Horas Contractuales y de Jornada Docente
   horasContratoTotal: number;
+  horasComprometidasTotal: number;
   minutosContratoTotal: number;
 
   // 1. Horas de Aula (Lectivas)
@@ -463,6 +464,7 @@ export interface EstadisticasTerritorialesHoras {
 
   // Totales de Jornada Docente
   horasContratoTotal: number;
+  horasComprometidasTotal: number;
   horasAulaPedagogicasTotal: number;
   horasAulaCronologicasTotal: number;
   horasNoLectivasTotal: number;
@@ -1204,6 +1206,11 @@ export function calcularEstadisticasColegio(
 
   // Horas de holgura / vacantes sin función asignada (ni aula, ni directivas, ni UTP, ni talleres)
   const horasVacantesLibresTotal = Number((totalMinutosLibresColegio / 60).toFixed(2));
+  const horasComprometidasTotal = Number(
+    (
+      desgloseDocentes.reduce((s, d) => s + Math.round((Number(d.horasComprometidasDocente) || 0) * 60), 0) / 60
+    ).toFixed(2)
+  );
 
   const {
     pctAula,
@@ -1264,6 +1271,7 @@ export function calcularEstadisticasColegio(
     },
 
     horasContratoTotal,
+    horasComprometidasTotal,
     minutosContratoTotal,
 
     horasAulaPedagogicasAsignadas: horasAulaPedagogicasRedondeadas,
@@ -1418,6 +1426,7 @@ export function calcularEstadisticasTerritoriales(
   let totalMatricula = 0;
   let totalCursos = 0;
   let horasContratoTotal = 0;
+  let minComprometidasGlobalTotal = 0;
   let horasAulaPedagogicasTotal = 0;
   let horasAulaCronologicasTotal = 0;
   let minutosNoLectivosGlobalTotal = 0;
@@ -1501,6 +1510,7 @@ export function calcularEstadisticasTerritoriales(
     totalMatricula += st.totalMatricula;
     totalCursos += st.totalCursos;
     horasContratoTotal += st.horasContratoTotal;
+    minComprometidasGlobalTotal += Math.round((Number(st.horasComprometidasTotal) || 0) * 60);
     horasAulaPedagogicasTotal += st.horasAulaPedagogicasAsignadas;
     horasAulaCronologicasTotal += st.horasAulaCronologicasAsignadas;
     minutosNoLectivosGlobalTotal += st.minutosNoLectivosCalculados;
@@ -1795,6 +1805,7 @@ export function calcularEstadisticasTerritoriales(
     },
 
     horasContratoTotal,
+    horasComprometidasTotal: Number((minComprometidasGlobalTotal / 60).toFixed(2)),
     horasAulaPedagogicasTotal: Number(horasAulaPedagogicasTotal.toFixed(2)),
     horasAulaCronologicasTotal: Number(horasAulaCronologicasTotal.toFixed(4)),
     horasNoLectivasTotal,

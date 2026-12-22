@@ -652,34 +652,37 @@ export async function reasignarColegiosMasivo(
     await SupabaseDotacionService.guardarEstablecimientosBatch(modificados);
   }
 
-  // Mantener sincronizada la carteraRbds de los usuarios asesor_uatp (quitar del anterior, agregar al nuevo)
-  try {
-    const usuarios = AuthService.getUsuariosLocal();
-    const usuariosModificados = [];
-    for (const u of usuarios) {
-      if (normalizarRol(u.role) !== 'asesor_uatp') continue;
-      const esDestino = Boolean(targetNorm && u.nombreCompleto.trim().toLowerCase() === targetNorm);
-      const actual = (u.carteraRbds || []).map(r => r.trim()).filter(Boolean);
-      let siguiente: string[];
-      if (esDestino) {
-        siguiente = Array.from(new Set([...actual, ...rbdSet]));
-      } else {
-        siguiente = actual.filter(r => !rbdSet.has(r));
+  // Mantener sincronizada la carteraRbds de los usuarios asesor_uatp (solo en reasignaciones acotadas < 50 RBDs
+  // para evitar que una asignación masiva territorial borre silenciosamente la cartera de todo el equipo UATP)
+  if (rbdSet.size < 50) {
+    try {
+      const usuarios = AuthService.getUsuariosLocal();
+      const usuariosModificados = [];
+      for (const u of usuarios) {
+        if (normalizarRol(u.role) !== 'asesor_uatp') continue;
+        const esDestino = Boolean(targetNorm && u.nombreCompleto.trim().toLowerCase() === targetNorm);
+        const actual = (u.carteraRbds || []).map(r => r.trim()).filter(Boolean);
+        let siguiente: string[];
+        if (esDestino) {
+          siguiente = Array.from(new Set([...actual, ...rbdSet]));
+        } else {
+          siguiente = actual.filter(r => !rbdSet.has(r));
+        }
+        if (siguiente.length !== actual.length || siguiente.some((r, idx) => r !== actual[idx])) {
+          usuariosModificados.push({ ...u, carteraRbds: siguiente });
+        }
       }
-      if (siguiente.length !== actual.length || siguiente.some((r, idx) => r !== actual[idx])) {
-        usuariosModificados.push({ ...u, carteraRbds: siguiente });
+      if (usuariosModificados.length > 0) {
+        const idsMod = new Map(usuariosModificados.map(u => [u.id, u]));
+        const listaActualizada = usuarios.map(u => idsMod.get(u.id) || u);
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem('slep_usuarios_sistema_v2', JSON.stringify(listaActualizada));
+        }
+        await guardarUsuariosBatchDb(usuariosModificados);
       }
+    } catch (err) {
+      console.warn('[reasignarColegiosMasivo] Aviso sincronizando carteraRbds de usuarios:', err);
     }
-    if (usuariosModificados.length > 0) {
-      const idsMod = new Map(usuariosModificados.map(u => [u.id, u]));
-      const listaActualizada = usuarios.map(u => idsMod.get(u.id) || u);
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('slep_usuarios_sistema_v2', JSON.stringify(listaActualizada));
-      }
-      await guardarUsuariosBatchDb(usuariosModificados);
-    }
-  } catch (err) {
-    console.warn('[reasignarColegiosMasivo] Aviso sincronizando carteraRbds de usuarios:', err);
   }
 }
 

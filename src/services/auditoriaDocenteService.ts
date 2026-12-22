@@ -600,7 +600,7 @@ export function calcularHorasFueraAulaDocente(
   const sepExentasCronologicas =
     isPieDoc || (isSepDoc && !esSepProporcional)
       ? cronSepTotal > 0 || hTallerSepDoc > 0 || sumFuncionesNoAulaSep > 0
-        ? Math.max(contratoSepDoc, hTallerSepDoc, cronSepTotal + sumFuncionesNoAulaSep)
+        ? Math.max(hTallerSepDoc, cronSepTotal + sumFuncionesNoAulaSep)
         : 0
       : hTallerSepDoc + sumFuncionesNoAulaSep;
 
@@ -738,22 +738,32 @@ export function auditarCargaDocenteIntegral(
   // Clasificar asignaciones
   const asigsTrabajoColaborativo = docenteAsigs.filter(a => esAsignacionTrabajoColaborativo(a));
 
-  const asigsCoDocencia = [
-    ...docenteAsigs.filter(
-      a =>
-        !asigsTrabajoColaborativo.includes(a) &&
-        (a.esCoDocencia ||
-          a.esCoDocenciaParvularia ||
-          a.esAgrupacionFlexible ||
-          a.tipoApoyo === 'CO_DOCENCIA' ||
-          a.tipoApoyo === 'AGRUPACION_FLEXIBLE' ||
-          a.tipoApoyo === 'REFUERZO_AULA' ||
-          a.tipoApoyo === 'APOYO_DOCENTE' ||
-          (a.tipoApoyo && /co-?docencia|aula\s+de\s+recurso|apoyo\s+pie|decreto\s*170/i.test(a.tipoApoyo)) ||
-          (a.asignatura && /apoyo\s+pie\s*-?\s*co-?docencia|aula\s+de\s+recursos/i.test(a.asignatura)))
-    ),
-    ...coDocenteAsigs
-  ];
+  const seenCoDocIds = new Set<string>();
+  const asigsCoDocencia: AsignacionHoraria[] = [];
+  for (const a of docenteAsigs) {
+    if (
+      !asigsTrabajoColaborativo.includes(a) &&
+      (a.esCoDocencia ||
+        a.esCoDocenciaParvularia ||
+        a.esAgrupacionFlexible ||
+        a.tipoApoyo === 'CO_DOCENCIA' ||
+        a.tipoApoyo === 'AGRUPACION_FLEXIBLE' ||
+        a.tipoApoyo === 'REFUERZO_AULA' ||
+        a.tipoApoyo === 'APOYO_DOCENTE' ||
+        (a.tipoApoyo && /co-?docencia|aula\s+de\s+recurso|apoyo\s+pie|decreto\s*170/i.test(a.tipoApoyo)) ||
+        (a.asignatura && /apoyo\s+pie\s*-?\s*co-?docencia|aula\s+de\s+recursos/i.test(a.asignatura)))
+    ) {
+      if (!a.id || !seenCoDocIds.has(a.id)) {
+        if (a.id) seenCoDocIds.add(a.id);
+        asigsCoDocencia.push(a);
+      }
+    }
+  }
+  for (const a of coDocenteAsigs) {
+    if (a.id && seenCoDocIds.has(a.id)) continue;
+    if (a.id) seenCoDocIds.add(a.id);
+    asigsCoDocencia.push(a);
+  }
 
   const asigsTallerSep = docenteAsigs.filter(
     a => (a.esTallerSep || a.tipoApoyo === 'TALLER_SEP') && !asigsCoDocencia.includes(a)
@@ -878,7 +888,7 @@ export function auditarCargaDocenteIntegral(
   const sepExentasCronologicas =
     isPieDoc || (isSepDoc && !esSepProporcional)
       ? cronSepTotal > 0 || hTallerSepDoc > 0 || sumFuncionesNoAulaSep > 0
-        ? Math.max(contratoSepDoc, hTallerSepDoc, cronSepTotal + sumFuncionesNoAulaSep)
+        ? Math.max(hTallerSepDoc, cronSepTotal + sumFuncionesNoAulaSep)
         : 0
       : hTallerSepDoc + sumFuncionesNoAulaSep;
 
@@ -1091,7 +1101,7 @@ export function auditarCargaDocenteIntegral(
         sumFuncionesNoAulaSep
       : isSepDoc
       ? cronSepTotal > 0 || hTallerSepDoc > 0 || sumFuncionesNoAulaSep > 0
-        ? Math.max(contratoSepDoc, hTallerSepDoc, cronSepTotal + sumFuncionesNoAulaSep)
+        ? Math.max(hTallerSepDoc, cronSepTotal + sumFuncionesNoAulaSep)
         : 0
       : sumFuncionesNoAulaSep + hTallerSepDoc;
 

@@ -499,9 +499,9 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
       {vistaModo === 'reemplazos' && (
         <div className="animate-in fade-in duration-200">
           <ReemplazosTerritorialPanel
-            colegios={colegios}
-            docentes={todosLosDocentes}
-            asistentes={todosLosAsistentes}
+            colegios={carteraFiltrada.colegiosFiltrados}
+            docentes={carteraFiltrada.docentesFiltrados}
+            asistentes={carteraFiltrada.asistentesFiltrados}
             periodoActivo={periodoActivo}
             comunaFiltroInicial={comunaFiltro}
             onAbrirColegio={est => {
@@ -559,12 +559,12 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
       {vistaModo === 'consolidado_nomina' && (
         <div className="animate-in fade-in duration-200">
           <ConsolidadorMasterView
-            establecimientos={colegios}
-            docentes={todosLosDocentes}
-            asistentes={todosLosAsistentes}
-            cursos={todosLosCursos}
-            diagnosticos={diagnosticos}
-            asignaciones={todasLasAsignaciones}
+            establecimientos={carteraFiltrada.colegiosFiltrados}
+            docentes={carteraFiltrada.docentesFiltrados}
+            asistentes={carteraFiltrada.asistentesFiltrados}
+            cursos={carteraFiltrada.cursosFiltrados}
+            diagnosticos={diagnosticos.filter(d => carteraFiltrada.rbdsPermitidos.has(d.establecimiento.rbd))}
+            asignaciones={carteraFiltrada.asignacionesFiltradas}
             onImportarCarteraSlep={onImportarCarteraSlep || (() => {})}
             onExportarExcel={onExportarExcelGlobal || (() => {})}
             onRecargarDatos={onRecargarDatos}
@@ -823,6 +823,9 @@ export const EstadisticasView: React.FC<EstadisticasViewProps> = ({
                   </div>
                   <span className="text-[11px] text-slate-500 mt-0.5 block">
                     {statsTerritoriales.totalDocentesPlanta} docentes ({statsTerritoriales.docentesUnicosRun} RUNs)
+                  </span>
+                  <span className="text-[10px] text-blue-700 font-semibold font-mono mt-0.5 block" title="Horas efectivamente comprometidas/asignadas en aula, proporción y funciones">
+                    Comprometidas: {formatearHorasExactas(statsTerritoriales.horasComprometidasTotal)}
                   </span>
                 </div>
 

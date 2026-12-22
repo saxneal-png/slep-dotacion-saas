@@ -933,7 +933,7 @@ export const App: React.FC = () => {
 
   const handleEliminarDocente = async (id: string) => {
     await eliminarDocente(id);
-    if (colegioActivo) await cargarDatosColegio(colegioActivo.rbd, periodoActivo);
+    if (colegioActivo) await cargarDatosColegio(colegioActivo.rbd, periodoActivo, false);
     const all = await listarTodosLosDocentesTerritorio(periodoActivo);
     setTodosLosDocentes(all);
     mostrarMensaje('Docente eliminado de la dotación.');

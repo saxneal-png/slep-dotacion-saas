@@ -83,7 +83,7 @@ export const ColegiosAsesoradosView: React.FC<ColegiosAsesoradosViewProps> = ({
   const [modalReasignarAbierto, setModalReasignarAbierto] = useState(false);
   const [colegioParaGdp, setColegioParaGdp] = useState<Establecimiento | null>(null);
   const [colegiosSeleccionadosBatch, setColegiosSeleccionadosBatch] = useState<string[]>([]);
-  const [asesorDestinoBatch, setAsesorDestinoBatch] = useState<string>(config.asesoresRegistrados[0]?.nombre || '');
+  const [asesorDestinoBatch, setAsesorDestinoBatch] = useState<string>('SIN_ASIGNAR');
   const [procesandoReasignacion, setProcesandoReasignacion] = useState(false);
   const [mensajeFeedback, setMensajeFeedback] = useState<{ texto: string; tipo: 'ok' | 'error' } | null>(null);
 

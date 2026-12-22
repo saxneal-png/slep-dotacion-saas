@@ -210,6 +210,8 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
   const [esTrasladoCompleto, setEsTrasladoCompleto] = useState(true);
   const [filtroEstamentoCol1, setFiltroEstamentoCol1] = useState('TODOS');
   const [filtroTipoEscuelaRemanente, setFiltroTipoEscuelaRemanente] = useState('TODOS');
+  const [filtroEscuelaCol1, setFiltroEscuelaCol1] = useState('TODAS');
+  const [filtroComunaCol1, setFiltroComunaCol1] = useState('TODAS');
   const [ncForm, setNcForm] = useState({ busqueda: '', sinMarcaGdp: false, docId: '', comunaDest: '', fundamento: '' });
   const [vacFiltros, setVacFiltros] = useState<{ tipo: 'TODAS' | TipoVacanteDocente; comuna: string; fuente: 'TODAS' | 'SUBVENCION_GENERAL' | 'SEP' | 'PIE'; q: string }>({
     tipo: 'TODAS', comuna: 'TODAS', fuente: 'TODAS', q: ''
@@ -336,18 +338,26 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
     const idsAst = new Set(solicitudes.filter(s => s.carril === 'NO_CONTINUIDAD_ASISTENTE_INDEFINIDO').map(s => s.docenteId));
     const docPend = docentesNoVacantes.filter(d => !idsNc.has(d.id) && (esPropuestaNoContinuidad(d.propuestaGdp) || esPropuestaNoContinuidad(d.situacionFinalGdp)));
     const porPrioridad = (a: SolicitudMovilidad, b: SolicitudMovilidad) => b.puntajePrioridadTotal - a.puntajePrioridadTotal;
+    const cumpleEscuela = (rbd?: string) =>
+      (filtroEscuelaCol1 === 'TODAS' || String(rbd || '') === filtroEscuelaCol1) &&
+      (filtroComunaCol1 === 'TODAS' || (colegiosByRbd.get(String(rbd || ''))?.comuna || '') === filtroComunaCol1);
     return {
       titularesNcDisp: filtrarDocentesBusqueda(docentesNoVacantes.filter(d => !idsNc.has(d.id) && (esPropuestaNoContinuidad(d.propuestaGdp) || esPropuestaNoContinuidad(d.situacionFinalGdp) || (ncForm.sinMarcaGdp && d.calidadJuridica === 'TITULAR'))), ncForm.busqueda, colegiosByRbd),
       docPendCount: docPend.length,
-      docPendFiltrados: docPend.filter(d => cumpleFiltroEstamento(d.estamento, filtroEstamentoCol1)),
-      solNcFiltradas: solicitudes.filter(s => s.carril === 'NO_CONTINUIDAD_TITULAR' && cumpleFiltroEstamento(docentesById.get(s.docenteId)?.estamento, filtroEstamentoCol1)).sort(porPrioridad),
-      solTrasladosFiltradas: solicitudes.filter(s => s.carril === 'TRASLADO_VOLUNTARIO' && cumpleFiltroEstamento(docentesById.get(s.docenteId)?.estamento, filtroEstamentoCol1)).sort(porPrioridad),
-      solAsistentesFiltradas: solicitudes.filter(s => s.carril === 'NO_CONTINUIDAD_ASISTENTE_INDEFINIDO').sort(porPrioridad),
-      asistentesPendientes: asistentesIndefRaw.filter(i => !idsAst.has(i.asistente.id)),
-      remanentesFiltrados: remanentes.filter(i => cumpleFiltroEstamento(i.docente.estamento, filtroEstamentoCol1) && (filtroTipoEscuelaRemanente === 'TODOS' || cumpleFiltroTipoEscuela(i.establecimiento || colegiosByRbd.get(i.docente.rbd), filtroTipoEscuelaRemanente))),
-      egresosFiltrados: egresos.filter(eg => cumpleFiltroEstamento(docentesById.get(eg.docenteId)?.estamento, filtroEstamentoCol1))
+      docPendFiltrados: docPend.filter(d => cumpleFiltroEstamento(d.estamento, filtroEstamentoCol1) && cumpleEscuela(d.rbd)),
+      solNcFiltradas: solicitudes.filter(s => s.carril === 'NO_CONTINUIDAD_TITULAR' && cumpleFiltroEstamento(docentesById.get(s.docenteId)?.estamento, filtroEstamentoCol1) && cumpleEscuela(s.rbdOrigen)).sort(porPrioridad),
+      solTrasladosFiltradas: solicitudes.filter(s => s.carril === 'TRASLADO_VOLUNTARIO' && cumpleFiltroEstamento(docentesById.get(s.docenteId)?.estamento, filtroEstamentoCol1) && cumpleEscuela(s.rbdOrigen)).sort(porPrioridad),
+      solAsistentesFiltradas: solicitudes.filter(s => s.carril === 'NO_CONTINUIDAD_ASISTENTE_INDEFINIDO' && cumpleEscuela(s.rbdOrigen)).sort(porPrioridad),
+      asistentesPendientes: asistentesIndefRaw.filter(i => !idsAst.has(i.asistente.id) && cumpleEscuela(i.asistente.rbd)),
+      remanentesFiltrados: remanentes.filter(i => cumpleFiltroEstamento(i.docente.estamento, filtroEstamentoCol1) && cumpleEscuela(i.docente.rbd) && (filtroTipoEscuelaRemanente === 'TODOS' || cumpleFiltroTipoEscuela(i.establecimiento || colegiosByRbd.get(i.docente.rbd), filtroTipoEscuelaRemanente))),
+      egresosFiltrados: egresos.filter(eg => cumpleFiltroEstamento(docentesById.get(eg.docenteId)?.estamento, filtroEstamentoCol1) && cumpleEscuela(eg.rbd))
     };
-  }, [solicitudes, docentesNoVacantes, ncForm.sinMarcaGdp, ncForm.busqueda, colegiosByRbd, filtroEstamentoCol1, docentesById, asistentesIndefRaw, remanentes, filtroTipoEscuelaRemanente, egresos]);
+  }, [solicitudes, docentesNoVacantes, ncForm.sinMarcaGdp, ncForm.busqueda, colegiosByRbd, filtroEstamentoCol1, filtroEscuelaCol1, filtroComunaCol1, docentesById, asistentesIndefRaw, remanentes, filtroTipoEscuelaRemanente, egresos]);
+  const escuelasCol1 = useMemo(() => colegios.filter(c => filtroComunaCol1 === 'TODAS' || c.comuna === filtroComunaCol1).sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '')), [colegios, filtroComunaCol1]);
+  const cambiarComunaCol1 = (val: string) => {
+    setFiltroComunaCol1(val);
+    if (val !== 'TODAS' && filtroEscuelaCol1 !== 'TODAS' && colegiosByRbd.get(filtroEscuelaCol1)?.comuna !== val) setFiltroEscuelaCol1('TODAS');
+  };
 
   const [filtroNaturalezaVacante, setFiltroNaturalezaVacante] = useState<'TODAS' | TipoRequerimientoVacante>('TODAS');
   const vacantesFiltradas = useMemo(() => {
@@ -834,6 +844,8 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
             rolActual={rol} usuarioId={usuarioActual.id} usuarioEmail={usuarioActual.email} usuarioNombre={usuarioActual.nombreCompleto}
             tabCol1={tabCol1} onChangeTabCol1={setTabCol1} filtroEstamentoCol1={filtroEstamentoCol1} onChangeFiltroEstamentoCol1={setFiltroEstamentoCol1}
             filtroTipoEscuelaRemanente={filtroTipoEscuelaRemanente} onChangeFiltroTipoEscuelaRemanente={setFiltroTipoEscuelaRemanente}
+            filtroEscuelaCol1={filtroEscuelaCol1} onChangeFiltroEscuelaCol1={setFiltroEscuelaCol1} escuelasDisponibles={escuelasCol1}
+            filtroComunaCol1={filtroComunaCol1} onChangeFiltroComunaCol1={cambiarComunaCol1}
             colegiosByRbd={colegiosByRbd} docentesById={docentesById} comunasDisponibles={comunasDisponibles} origenSeleccionado={origenSeleccionado}
             onSelectOrigen={setOrigenSeleccionado} busquedaTitularNc={ncForm.busqueda} onChangeBusquedaTitularNc={v => setNcForm(f => ({ ...f, busqueda: v }))}
             docenteNcId={ncForm.docId} onChangeDocenteNcId={v => setNcForm(f => ({ ...f, docId: v }))}

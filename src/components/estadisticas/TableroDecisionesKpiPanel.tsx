@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
@@ -73,6 +73,10 @@ export const TableroDecisionesKpiPanel: React.FC<TableroDecisionesKpiPanelProps>
   const [filtroEstadoDocente, setFiltroEstadoDocente] = useState<FiltroEstadoDocente>('TODOS');
   const [puntoHoverRbd, setPuntoHoverRbd] = useState<string | null>(null);
 
+  useEffect(() => {
+    setComunaSeleccionada(comunaFiltroInicial || 'TODAS');
+  }, [comunaFiltroInicial]);
+
   const colegiosPorRbd = useMemo(() => {
     const map = new Map<string, Establecimiento>();
     for (const c of colegios) {
@@ -115,6 +119,7 @@ export const TableroDecisionesKpiPanel: React.FC<TableroDecisionesKpiPanelProps>
     let horasDemandaPlan = 0;
     let deficitCurricularTotal = 0;
     let horasContratoTotal = 0;
+    let minComprometidasTotal = 0;
 
     for (const c of cols) {
       const ind = c.indicadoresDecision;
@@ -141,11 +146,13 @@ export const TableroDecisionesKpiPanel: React.FC<TableroDecisionesKpiPanelProps>
       horasDemandaPlan += c.horasAulaDemandadasPlan;
       deficitCurricularTotal += c.deficitAulaCurricular;
       horasContratoTotal += c.horasContratoTotal;
+      minComprometidasTotal += Math.round((Number(c.horasComprometidasTotal) || 0) * 60);
     }
 
     const horasLibresContrataTotal = Number((minLibresContrata / 60).toFixed(2));
     const horasLibresTitularTotal = Number((minLibresTitular / 60).toFixed(2));
     const horasHolguraTotal = Number((minHolguraTotal / 60).toFixed(2));
+    const horasComprometidasTotal = Number((minComprometidasTotal / 60).toFixed(2));
     const horasSinFuncionTotal = Number((minSinFuncionTotal / 60).toFixed(2));
     const horasImprocedentesSepPie = Number((minImprocedencia / 60).toFixed(2));
 
@@ -191,6 +198,7 @@ export const TableroDecisionesKpiPanel: React.FC<TableroDecisionesKpiPanelProps>
     return {
       totalColegios: cols.length,
       horasContratoTotal,
+      horasComprometidasTotal,
       horasLibresContrataTotal,
       horasLibresTitularTotal,
       horasHolguraTotal,
@@ -350,6 +358,9 @@ export const TableroDecisionesKpiPanel: React.FC<TableroDecisionesKpiPanelProps>
               <span>Tablero Ejecutivo de KPIs &amp; Toma de Decisiones</span>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
                 {resumenFiltrado.totalColegios} establecimientos
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold font-mono bg-blue-50 text-blue-800 border border-blue-200" title="Horas docentes contratadas vs. efectivamente comprometidas/asignadas">
+                Comprometidas: {fmtHrs(resumenFiltrado.horasComprometidasTotal)} / {fmtHrs(resumenFiltrado.horasContratoTotal)}
               </span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
