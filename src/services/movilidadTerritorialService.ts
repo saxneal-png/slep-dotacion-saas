@@ -80,6 +80,7 @@ import { obtenerFeatureFlagsMovilidad } from './configuracionGeneralService';
 import { isSupabaseEnabled, supabase } from './supabaseClient';
 import { SupabaseDotacionService } from './supabaseDotacionService';
 import {
+  auditarCargaDocenteIntegral,
   normalizarFuentesFinanciamientoAsistente,
   normalizarFuentesFinanciamientoDocente
 } from './auditoriaDocenteService';
@@ -3034,6 +3035,7 @@ export async function detectarDocentesHorasRemanentes(
     horasLectivasMax: number;
     horasAsignadas: number;
     horasRemanentes: number;
+    horasLibresCronologicas?: number;
   }>
 > {
   assertRolNivelCentral(rolActor, 'detectar docentes con horas remanentes');
@@ -3070,6 +3072,7 @@ export async function detectarDocentesHorasRemanentes(
     horasLectivasMax: number;
     horasAsignadas: number;
     horasRemanentes: number;
+    horasLibresCronologicas?: number;
   }> = [];
 
   for (const d of docentesEfectivos) {
@@ -3105,6 +3108,22 @@ export async function detectarDocentesHorasRemanentes(
     if (horasBaseAula <= 0) continue;
 
     const asigsD = asigsPorDoc.get(`${d.rbd}__${d.id}`) || [];
+    const docenteAsigs = asigsD.filter(a => a.docenteId === d.id);
+    const coDocenteAsigs = asigsD.filter(
+      a => a.tieneCoDocente && a.coDocenteId === d.id && a.coDocenteId !== a.docenteId
+    );
+    const audit = auditarCargaDocenteIntegral(
+      d,
+      docenteAsigs,
+      coDocenteAsigs,
+      new Map(),
+      est?.porcentajePrioritarios ?? 75,
+      regimen
+    );
+    if (audit.horasLibresDocente < 1) {
+      continue;
+    }
+
     const horasAsignadas = asigsD
       .filter(a => !a.esTrabajoColaborativo && !(a.esTallerSep && Number(d.horasTallerSep || 0) > 0))
       .reduce((s, a) => s + Number(a.horasPedagogicasAula || 0), 0);
@@ -3124,7 +3143,8 @@ export async function detectarDocentesHorasRemanentes(
         horasContrato: d.horasContrato,
         horasLectivasMax: jornada.horasPedagogicasDisponiblesMax,
         horasAsignadas,
-        horasRemanentes
+        horasRemanentes,
+        horasLibresCronologicas: audit.horasLibresDocente
       });
     }
   }

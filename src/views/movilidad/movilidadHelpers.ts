@@ -67,6 +67,7 @@ export interface RemanenteItem {
   horasLectivasMax: number;
   horasAsignadas: number;
   horasRemanentes: number;
+  horasLibresCronologicas?: number;
 }
 
 export interface AsistenteNoContinuidadItem {

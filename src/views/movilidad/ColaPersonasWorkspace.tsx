@@ -43,6 +43,8 @@ export interface PersonaColaUnificada {
   comuna: string;
   horasTitulares: number;
   horasContrata: number;
+  horasHolgura?: number;
+  horasComprometidas?: number;
   calidadEtiqueta: string;
   especialidadCargo: string;
   solicitud?: SolicitudMovilidad;

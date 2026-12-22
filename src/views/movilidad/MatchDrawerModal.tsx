@@ -263,13 +263,22 @@ export const MatchDrawerModal: React.FC<MatchDrawerModalProps> = ({
         if (RANK_SEMAFORO[a.preEval.semaforo] !== RANK_SEMAFORO[b.preEval.semaforo]) {
           return RANK_SEMAFORO[a.preEval.semaforo] - RANK_SEMAFORO[b.preEval.semaforo];
         }
-        // Dentro del mismo semáforo, priorizar Sin Continuidad antes que Holguras/Remanentes
-        const ra = RANK_CARRIL_PRIORIDAD[a.persona.tipoCarril];
-        const rb = RANK_CARRIL_PRIORIDAD[b.persona.tipoCarril];
+        const prioridadOrden = (p: PersonaColaUnificada): number => {
+          if (p.tipoCarril === 'NO_CONTINUIDAD_DOC' || p.tipoCarril === 'AAEE_21109') return 0;
+          if (p.tipoCarril === 'GDP_PENDIENTE_DOC') return 1;
+          if (p.tipoCarril === 'REMANENTE' && (p.horasHolgura ?? 0) >= vacante.horasContrato) return 2;
+          if (p.tipoCarril === 'TRASLADO') return 3;
+          return 4;
+        };
+        const ra = prioridadOrden(a.persona);
+        const rb = prioridadOrden(b.persona);
         if (ra !== rb && Math.abs(a.preEval.indiceCompatibilidad - b.preEval.indiceCompatibilidad) <= 15) {
           return ra - rb;
         }
-        return b.preEval.indiceCompatibilidad - a.preEval.indiceCompatibilidad;
+        if (b.preEval.indiceCompatibilidad !== a.preEval.indiceCompatibilidad) {
+          return b.preEval.indiceCompatibilidad - a.preEval.indiceCompatibilidad;
+        }
+        return (b.persona.horasHolgura ?? 0) - (a.persona.horasHolgura ?? 0);
       });
   }, [target, personas, docentesById, colegiosByRbd, propuestas, propuestasPorDocenteId, busqueda, filtroComuna, filtroCalidad, filtroCondicion, soloDisponibles]);
 
@@ -687,6 +696,28 @@ export const MatchDrawerModal: React.FC<MatchDrawerModalProps> = ({
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-black border ${condBadge.cls}`}>
                             {condBadge.label}
                           </span>
+                          {!esAsistente && p.horasHolgura !== undefined && (() => {
+                            const hContratoTotal = Math.max(p.horasTitulares + p.horasContrata, p.origen.horas);
+                            if (p.horasHolgura >= 1 && p.horasHolgura >= target.vacante.horasContrato) {
+                              return (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-900 border border-emerald-300 tabular-nums">
+                                  ✓ Holgura suficiente (+{Math.round(p.horasHolgura * 10) / 10}h libres)
+                                </span>
+                              );
+                            }
+                            if (p.horasHolgura >= 1) {
+                              return (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-900 border border-sky-300 tabular-nums">
+                                  Holgura: +{Math.round(p.horasHolgura * 10) / 10}h libres (contrato {hContratoTotal}h)
+                                </span>
+                              );
+                            }
+                            return (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-600 border border-slate-300 tabular-nums">
+                                Contrato exacto ({Math.round((p.horasComprometidas ?? hContratoTotal) * 10) / 10}h/{hContratoTotal}h)
+                              </span>
+                            );
+                          })()}
                           <span className="text-[10px] font-semibold text-slate-600 tabular-nums">
                             {esAsistente
                               ? `${p.horasTitulares}h Indef. + ${p.horasContrata}h PF`

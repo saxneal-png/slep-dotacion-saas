@@ -40,7 +40,8 @@ import {
   construirCasosLaMesa
 } from './movilidad/laMesaEngine';
 import { generarResumenComparativoEscenariosGemini, ResumenComparativoEscenariosResult } from '../services/movilidadGeminiService';
-import { evaluarEgresoProyectado, calcularPuntajePrioridadMovilidad } from '@slep/mineduc-engine';
+import { evaluarEgresoProyectado, calcularPuntajePrioridadMovilidad, determinarRegimenNormativo } from '@slep/mineduc-engine';
+import { auditarCargaDocenteIntegral } from '../services/auditoriaDocenteService';
 import { esPropuestaNoContinuidad } from '../services/estadisticasHorasService';
 import {
   AsistenteNoContinuidadItem, CAUSALES_EGRESO_OPCIONES, ETIQUETAS_FLUJO, FLUJO_MOVILIDAD_SECUENCIA,
@@ -1040,6 +1041,44 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
     [solicitudes]
   );
 
+  const auditoriaHorasPorDocId = useMemo(() => {
+    const mapa = new Map<string, { horasComprometidas: number; horasHolgura: number }>();
+    const cursosMap = new Map<string, CursoSae>(cursosTerritorio.map(c => [c.id, c]));
+    const asigsPorDoc = new Map<string, AsignacionHoraria[]>();
+    const coAsigsPorDoc = new Map<string, AsignacionHoraria[]>();
+    for (const a of asignacionesTerritorio) {
+      if (a.periodo !== undefined && a.periodo !== periodoActivo) continue;
+      if (a.docenteId) {
+        const list = asigsPorDoc.get(a.docenteId) || [];
+        list.push(a);
+        asigsPorDoc.set(a.docenteId, list);
+      }
+      if (a.tieneCoDocente && a.coDocenteId && a.coDocenteId !== a.docenteId) {
+        const list = coAsigsPorDoc.get(a.coDocenteId) || [];
+        list.push(a);
+        coAsigsPorDoc.set(a.coDocenteId, list);
+      }
+    }
+    for (const d of docentesNoVacantes) {
+      const est = colegiosByRbd.get(d.rbd);
+      const pctPrio = est?.porcentajePrioritarios ?? 75;
+      const regimen = determinarRegimenNormativo(pctPrio);
+      const audit = auditarCargaDocenteIntegral(
+        d,
+        asigsPorDoc.get(d.id) || [],
+        coAsigsPorDoc.get(d.id) || [],
+        cursosMap,
+        pctPrio,
+        regimen
+      );
+      mapa.set(d.id, {
+        horasComprometidas: audit.horasComprometidasDocente,
+        horasHolgura: audit.horasLibresDocente
+      });
+    }
+    return mapa;
+  }, [docentesNoVacantes, asignacionesTerritorio, cursosTerritorio, colegiosByRbd, periodoActivo]);
+
   const personasColaUnificada = useMemo<PersonaColaUnificada[]>(() => {
     const lista: PersonaColaUnificada[] = [];
     const vistos = new Set<string>();
@@ -1085,6 +1124,8 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
         comuna: est?.comuna || s.comunaOrigen || '',
         horasTitulares: desg.horasTitulares,
         horasContrata: desg.horasContrata,
+        horasHolgura: auditoriaHorasPorDocId.get(s.docenteId)?.horasHolgura,
+        horasComprometidas: auditoriaHorasPorDocId.get(s.docenteId)?.horasComprometidas,
         calidadEtiqueta: desg.horasTitulares > 0 && desg.horasContrata > 0 ? 'Mixto' : desg.horasTitulares > 0 ? 'Titular' : 'Contrata',
         especialidadCargo: s.asignaturaPrincipal || d?.asignaturaPrincipal || d?.cargoInstitucional || '',
         solicitud: s
@@ -1119,6 +1160,8 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
         comuna: est?.comuna || '',
         horasTitulares: desg.horasTitulares,
         horasContrata: desg.horasContrata,
+        horasHolgura: auditoriaHorasPorDocId.get(d.id)?.horasHolgura,
+        horasComprometidas: auditoriaHorasPorDocId.get(d.id)?.horasComprometidas,
         calidadEtiqueta: desg.horasTitulares > 0 && desg.horasContrata > 0 ? 'Mixto' : desg.horasTitulares > 0 ? 'Titular' : 'Contrata',
         especialidadCargo: d.asignaturaPrincipal || d.cargoInstitucional || '',
         docentePendiente: d
@@ -1158,6 +1201,8 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
         comuna: est?.comuna || s.comunaOrigen || '',
         horasTitulares: desg.horasTitulares,
         horasContrata: desg.horasContrata,
+        horasHolgura: auditoriaHorasPorDocId.get(s.docenteId)?.horasHolgura,
+        horasComprometidas: auditoriaHorasPorDocId.get(s.docenteId)?.horasComprometidas,
         calidadEtiqueta: desg.horasTitulares > 0 && desg.horasContrata > 0 ? 'Mixto' : desg.horasTitulares > 0 ? 'Titular' : 'Contrata',
         especialidadCargo: s.asignaturaPrincipal || d?.asignaturaPrincipal || '',
         solicitud: s
@@ -1232,12 +1277,16 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
       });
     }
 
-    // 5. Horas Remanentes (solo si no está ya en otra categoría de la cola)
+    // 5. Horas Remanentes (solo si la auditoría integral confirma holgura real >= 1h)
     for (const rem of remanentes) {
       const d = rem.docente;
       if (lista.some(x => x.origen.docenteId === d.id)) continue;
+      const auditDoc = auditoriaHorasPorDocId.get(d.id);
+      const holguraReal = auditDoc ? auditDoc.horasHolgura : (rem.horasLibresCronologicas ?? rem.horasRemanentes);
+      if (holguraReal < 1) continue;
       const est = rem.establecimiento || colegiosByRbd.get(d.rbd);
       const desg = calcularDesgloseTitularContrata(d);
+      const holguraRedondeada = Math.round(holguraReal * 10) / 10;
       add({
         id: `rem_${d.id}`,
         origen: {
@@ -1246,7 +1295,7 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
           runDocente: d.run,
           rbdOrigen: d.rbd,
           carrilLabel: 'Horas Remanentes',
-          horas: rem.horasRemanentes,
+          horas: holguraRedondeada,
           calidadJuridica: d.calidadJuridica,
           asignatura: d.asignaturaPrincipal,
           aplicaArticulo69: d.aplicaArticulo69,
@@ -1255,18 +1304,20 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
           horasContrata: desg.horasContrata
         },
         tipoCarril: 'REMANENTE',
-        carrilEtiqueta: `Remanente (+${rem.horasRemanentes}h)`,
+        carrilEtiqueta: `Holgura (+${holguraRedondeada}h libres)`,
         establecimientoNombre: est?.nombre || `RBD ${d.rbd}`,
         comuna: est?.comuna || '',
         horasTitulares: desg.horasTitulares,
         horasContrata: desg.horasContrata,
+        horasHolgura: holguraReal,
+        horasComprometidas: auditDoc?.horasComprometidas,
         calidadEtiqueta: desg.horasTitulares > 0 && desg.horasContrata > 0 ? 'Mixto' : desg.horasTitulares > 0 ? 'Titular' : 'Contrata',
         especialidadCargo: d.asignaturaPrincipal || d.cargoInstitucional || ''
       });
     }
 
     return lista;
-  }, [solicitudes, docentesNoVacantes, docentesById, colegiosByRbd, asistentesIndefRaw, remanentes]);
+  }, [solicitudes, docentesNoVacantes, docentesById, colegiosByRbd, asistentesIndefRaw, remanentes, auditoriaHorasPorDocId]);
 
   const colaEsperandoCount = useMemo(
     () => personasColaUnificada.filter(p => !(propuestasPorDocenteId.get(p.origen.docenteId)?.length)).length,
