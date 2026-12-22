@@ -74,8 +74,10 @@ export async function guardarEstablecimiento(e: Establecimiento, skipCloudSync: 
   const db = await getDb();
   const rbdNorm = e.rbd.trim();
 
-  // Si el usuario o Super Usuario guarda un colegio, removerlo de la lista negra de eliminados
-  await desmarcarRbdEliminado(rbdNorm);
+  // Solo si el usuario o Super Usuario guarda manualmente un colegio, removerlo de la lista negra de eliminados
+  if (!skipCloudSync) {
+    await desmarcarRbdEliminado(rbdNorm);
+  }
 
   const catalogMatch = findSchoolByRbd(rbdNorm);
   const tipo = e.tipo || catalogMatch?.tipo || 'ESCUELA';
@@ -129,19 +131,6 @@ export async function guardarEstablecimiento(e: Establecimiento, skipCloudSync: 
     ]);
   }
   persistDb();
-
-  // Si había sido eliminado previamente, removerlo del registro de eliminados
-  try {
-    if (typeof localStorage !== 'undefined') {
-      const eliminadosRaw = localStorage.getItem('slep_rbds_eliminados');
-      if (eliminadosRaw) {
-        const set = new Set<string>(JSON.parse(eliminadosRaw));
-        if (set.delete(rbdNorm)) {
-          localStorage.setItem('slep_rbds_eliminados', JSON.stringify(Array.from(set)));
-        }
-      }
-    }
-  } catch {}
 
   if (!skipCloudSync) {
     SupabaseDotacionService.guardarEstablecimiento({ ...e, tipo, tipoPerfil }).catch(err =>

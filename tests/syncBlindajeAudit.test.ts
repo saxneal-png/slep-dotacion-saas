@@ -21,6 +21,10 @@ import {
   reiniciarTodaLaBaseDatos
 } from '../src/database/db';
 import {
+  esRbdEliminado,
+  registrarRbdEliminado
+} from '../src/database/repositories/establecimientosRepo';
+import {
   guardarAsistentesBatchSync,
   listarAsistentesSync,
   obtenerAsistentePorIdSync
@@ -166,5 +170,24 @@ describe('Blindaje de Sincronización Híbrida (Bloque 1B)', () => {
       'Network timeout on page 2'
     );
     expect(callCount).toBe(2);
+  });
+
+  it('guardarEstablecimiento no desmarca un RBD eliminado cuando skipCloudSync=true y sí lo desmarca cuando es false', async () => {
+    await getDb();
+    await reiniciarTodaLaBaseDatos();
+    supabaseMocks.fromMock.mockReturnValue({
+      upsert: async () => ({ error: null })
+    });
+
+    await registrarRbdEliminado(RBD, 'Super Usuario');
+    expect(await esRbdEliminado(RBD)).toBe(true);
+
+    // Sincronización desde nube / seedData (skipCloudSync = true) NO debe resucitar/desmarcar
+    await guardarEstablecimiento(escuelaFixture, true);
+    expect(await esRbdEliminado(RBD)).toBe(true);
+
+    // Guardado manual (skipCloudSync = false) SÍ debe desmarcar
+    await guardarEstablecimiento(escuelaFixture, false);
+    expect(await esRbdEliminado(RBD)).toBe(false);
   });
 });

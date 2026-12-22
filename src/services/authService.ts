@@ -418,7 +418,11 @@ export class AuthService {
             });
           }
 
-          if (remoteUsers.length > 1) {
+          const sesionActual = this.getSessionActual()?.usuario;
+          const rolSesion = sesionActual ? normalizarRol(sesionActual.role) : null;
+          const esAdminDirectorio = rolSesion === 'super_usuario' || rolSesion === 'subdirector_uatp';
+
+          if (esAdminDirectorio) {
             // Vista administrativa completa: asegurar superusuario y purgar obsoletos en SQLite
             if (!remoteUsers.some(u => (u.email || '').toLowerCase() === SUPER_USUARIO_EMAIL)) {
               const superLocal = usuarios.find(u => (u.email || '').toLowerCase() === SUPER_USUARIO_EMAIL);
@@ -782,7 +786,14 @@ export class AuthService {
         const keysToRemove: string[] = [];
         for (let i = 0; i < localStorage.length; i++) {
           const key = localStorage.key(i);
-          if (key && (key.startsWith('slep_last_cartera_sync_') || key.startsWith('slep_ui_colegio_activo'))) {
+          if (
+            key &&
+            (
+              key.startsWith('slep_last_cartera_sync_') ||
+              key.startsWith('slep_last_sync_v2_') ||
+              key.startsWith('slep_ui_colegio_activo')
+            )
+          ) {
             keysToRemove.push(key);
           }
         }
@@ -1754,8 +1765,8 @@ export class AuthService {
           : undefined;
 
         const sameArr = (a?: string[], b?: string[]) => {
-          const sa = (a || []).join('|');
-          const sb = (b || []).join('|');
+          const sa = [...(a || [])].map(x => x.trim()).sort().join('|');
+          const sb = [...(b || [])].map(x => x.trim()).sort().join('|');
           return sa === sb;
         };
 

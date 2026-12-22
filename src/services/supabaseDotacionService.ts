@@ -1468,11 +1468,113 @@ export class SupabaseDotacionService {
    * el trabajo local en curso de otras pestañas.
    * Soporta Conditional Fetching (forceSync = false) para no transferir datos si la copia local ya está al día.
    */
+  /**
+   * Sincroniza únicamente el catálogo de establecimientos y la lista de eliminados desde la nube.
+   * Si `esAlcanceGlobal` es true y la nube devuelve >= 100 establecimientos, ejecuta Diff & Prune
+   * local eliminando colegios fantasma que ya no existen en Supabase.
+   */
+  static async sincronizarCatalogoEstablecimientosDesdeNube(
+    esAlcanceGlobal: boolean = false
+  ): Promise<{ sincronizados: number; eliminadosPurgados: number }> {
+    if (!isSupabaseEnabled()) {
+      return { sincronizados: 0, eliminadosPurgados: 0 };
+    }
+
+    const { listarRbdsEliminados, registrarRbdEliminado, guardarEstablecimiento } = await import(
+      '../database/repositories/establecimientosRepo'
+    );
+    const { getDb, persistDb } = await import('../database/dbCore');
+    const db = await getDb();
+
+    // 1. Consultar y aplicar lista remota de establecimientos eliminados
+    const eliminadosSet = await listarRbdsEliminados();
+    let eliminadosPurgados = 0;
+
+    try {
+      const { data: delData } = await supabase.from('establecimientos_eliminados').select('rbd');
+      if (delData && delData.length) {
+        for (const d of delData) {
+          const remRbd = String(d.rbd || '').trim();
+          if (remRbd) {
+            eliminadosSet.add(remRbd);
+            await registrarRbdEliminado(remRbd, 'Sincronizacion Remota');
+          }
+        }
+      }
+    } catch {}
+
+    // 2. Descargar catálogo de establecimientos desde Supabase
+    const estRows = await this.fetchAllRows('establecimientos');
+
+    let sincronizados = 0;
+    const rbdsValidosRemotos = new Set<string>();
+
+    db.run('PRAGMA foreign_keys = OFF;');
+    try {
+      // Purgar localmente todos los RBDs marcados como eliminados
+      for (const delRbd of eliminadosSet) {
+        db.run('DELETE FROM asignaciones_horarias WHERE rbd = ?', [delRbd]);
+        db.run('DELETE FROM docentes WHERE rbd = ?', [delRbd]);
+        db.run('DELETE FROM cursos_sae WHERE rbd = ?', [delRbd]);
+        db.run('DELETE FROM asistentes_educacion WHERE rbd = ?', [delRbd]);
+        db.run('DELETE FROM salas_infraestructura WHERE rbd = ?', [delRbd]);
+        const resAntes = db.exec('SELECT COUNT(*) FROM establecimientos WHERE rbd = ?', [delRbd]);
+        const existia = resAntes.length && Number(resAntes[0].values[0]?.[0] || 0) > 0;
+        if (existia) {
+          db.run('DELETE FROM establecimientos WHERE rbd = ?', [delRbd]);
+          eliminadosPurgados++;
+        }
+      }
+
+      // Guardar establecimientos válidos sin desmarcar eliminados (skipCloudSync = true)
+      for (const row of estRows) {
+        const rbdClean = String(row.rbd || '').trim();
+        if (!rbdClean || eliminadosSet.has(rbdClean)) continue;
+
+        if (
+          row.nombre &&
+          String(row.nombre).startsWith('ESTABLECIMIENTO RBD') &&
+          !SLEP_VALLE_DIGUILLIN_SCHOOLS.some(s => s.rbd === rbdClean)
+        ) {
+          continue;
+        }
+
+        rbdsValidosRemotos.add(rbdClean);
+        await guardarEstablecimiento(mapEstablecimientoFromDb(row), true);
+        sincronizados++;
+      }
+
+      // 3. Diff & Prune global (evita colegios fantasma acumulados en IndexedDB)
+      if (esAlcanceGlobal && estRows.length >= 100) {
+        const localRes = db.exec('SELECT rbd FROM establecimientos');
+        if (localRes.length && localRes[0].values.length) {
+          for (const row of localRes[0].values) {
+            const localRbd = String(row[0] || '').trim();
+            if (!localRbd || rbdsValidosRemotos.has(localRbd)) continue;
+            db.run('DELETE FROM asignaciones_horarias WHERE rbd = ?', [localRbd]);
+            db.run('DELETE FROM docentes WHERE rbd = ?', [localRbd]);
+            db.run('DELETE FROM cursos_sae WHERE rbd = ?', [localRbd]);
+            db.run('DELETE FROM asistentes_educacion WHERE rbd = ?', [localRbd]);
+            db.run('DELETE FROM salas_infraestructura WHERE rbd = ?', [localRbd]);
+            db.run('DELETE FROM establecimientos WHERE rbd = ?', [localRbd]);
+            eliminadosPurgados++;
+          }
+        }
+      }
+    } finally {
+      db.run('PRAGMA foreign_keys = ON;');
+    }
+
+    await persistDb(true);
+    return { sincronizados, eliminadosPurgados };
+  }
+
   static async descargarEIntegrarColegioDesdeSupabase(
     rbd: string,
     periodo: number = 2027,
     apartados?: Array<'docentes' | 'asistentes' | 'cursos' | 'salas' | 'asignaciones' | 'establecimiento'>,
-    forceSync: boolean = false
+    forceSync: boolean = false,
+    forzar: boolean = false
   ): Promise<{
     hayDatosRemotos: boolean;
     sinCambiosRemotos?: boolean;
@@ -1518,7 +1620,7 @@ export class SupabaseDotacionService {
 
     // Conditional Fetching de Alto Rendimiento:
     // Si no se fuerza la descarga y se solicita el colegio completo, verificar si updated_at cambió en la nube
-    if (!forceSync && incluyeTodos) {
+    if (!forceSync && !forzar && incluyeTodos) {
       try {
         const { data: checkRow } = await supabase
           .from('establecimientos')
@@ -1817,6 +1919,7 @@ export class SupabaseDotacionService {
     let astCount = 0;
 
     try {
+      const rbdsValidosRemotos = new Set<string>();
       if (estRows.length > 0) {
         for (const row of estRows) {
           const rbdClean = String(row.rbd || '').trim();
@@ -1828,6 +1931,7 @@ export class SupabaseDotacionService {
             continue;
           }
 
+          rbdsValidosRemotos.add(rbdClean);
           await guardarEstablecimiento(mapEstablecimientoFromDb(row), true);
           estCount++;
         }
@@ -1841,6 +1945,23 @@ export class SupabaseDotacionService {
         db.run('DELETE FROM asistentes_educacion WHERE rbd = ?', [delRbd]);
         db.run('DELETE FROM salas_infraestructura WHERE rbd = ?', [delRbd]);
         db.run('DELETE FROM establecimientos WHERE rbd = ?', [delRbd]);
+      }
+
+      // Diff & Prune de establecimientos locales ausentes en la nómina remota válida
+      if (estRows.length >= 100) {
+        const localRes = db.exec('SELECT rbd FROM establecimientos');
+        if (localRes.length && localRes[0].values.length) {
+          for (const row of localRes[0].values) {
+            const localRbd = String(row[0] || '').trim();
+            if (!localRbd || rbdsValidosRemotos.has(localRbd)) continue;
+            db.run('DELETE FROM asignaciones_horarias WHERE rbd = ?', [localRbd]);
+            db.run('DELETE FROM docentes WHERE rbd = ?', [localRbd]);
+            db.run('DELETE FROM cursos_sae WHERE rbd = ?', [localRbd]);
+            db.run('DELETE FROM asistentes_educacion WHERE rbd = ?', [localRbd]);
+            db.run('DELETE FROM salas_infraestructura WHERE rbd = ?', [localRbd]);
+            db.run('DELETE FROM establecimientos WHERE rbd = ?', [localRbd]);
+          }
+        }
       }
 
       if (salasRows.length > 0) {

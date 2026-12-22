@@ -537,6 +537,12 @@ export const App: React.FC = () => {
       const rolNormal = normalizarRol(activeSession.usuario.role);
       const defRol = getDefinicionRol(rolNormal);
       const userRbd = activeSession.usuario.rbdAsignado?.trim();
+      const usersActuales = usuariosSistema.length > 0
+        ? usuariosSistema
+        : await AuthService.getUsuarios().catch(() => usuariosSistema);
+      if (usuariosSistema.length === 0 && usersActuales.length > 0) {
+        setUsuariosSistema(usersActuales);
+      }
 
       if (defRol.alcance === 'establecimiento') {
         await purgarTablasMovilidadParaEscuela().catch(() => {});
@@ -547,7 +553,10 @@ export const App: React.FC = () => {
           // Aislamiento Estricto de Descarga Nube y Optimización de Cuota:
           // 1. Si es Director o Jefe UTP (alcance establecimiento), hidratar única y exclusivamente su escuela asignada
           if (defRol.alcance === 'establecimiento' && userRbd) {
-            await SupabaseDotacionService.descargarEIntegrarColegioDesdeSupabase(userRbd, p);
+            if (forceCloudSync) {
+              await SupabaseDotacionService.sincronizarCatalogoEstablecimientosDesdeNube(false);
+            }
+            await SupabaseDotacionService.descargarEIntegrarColegioDesdeSupabase(userRbd, p, undefined, forceCloudSync);
             listEst = await listarEstablecimientos();
             setColegios(listEst);
             allSalas = await listarTodasLasSalas();
@@ -561,35 +570,35 @@ export const App: React.FC = () => {
             setTodasLasAsignaciones(allAsigs);
             setTodosLosAsistentes(allAsist);
           } else if (rolNormal === 'asesor_uatp' && getAlcance(activeSession.usuario) === 'cartera') {
-            // 2. Sincronizar asignaciones vigentes de asesor_uatp desde Supabase antes de resolver cartera
-            try {
-              const estNube = await SupabaseDotacionService.obtenerEstablecimientos();
-              if (estNube.length > 0) {
-                const localesPorRbd = new Map(listEst.map(e => [e.rbd.trim(), e]));
-                const cambiosAsesor: { rbd: string; asesorUatp?: string }[] = [];
-                for (const remoto of estNube) {
-                  const local = localesPorRbd.get(remoto.rbd.trim());
-                  const remAsesor = (remoto.asesorUatp || '').trim() || undefined;
-                  const locAsesor = (local?.asesorUatp || '').trim() || undefined;
-                  if (local && remAsesor !== locAsesor) {
-                    cambiosAsesor.push({ rbd: remoto.rbd.trim(), asesorUatp: remAsesor });
-                  }
-                }
-                if (cambiosAsesor.length > 0) {
-                  await actualizarAsesorUatpBatch(cambiosAsesor);
-                  listEst = await listarEstablecimientos();
-                  setColegios(listEst);
-                }
-              }
-            } catch (syncEstErr) {
-              console.warn('[cargarDatos] Aviso sincronizando asignaciones de establecimientos para asesor:', syncEstErr);
-            }
+            // 2. Sincronizar catálogo de establecimientos vigente desde Supabase antes de resolver cartera
+            await SupabaseDotacionService.sincronizarCatalogoEstablecimientosDesdeNube(false);
+            listEst = await listarEstablecimientos();
+            setColegios(listEst);
 
             // Hidratar únicamente las escuelas de su cartera vigente
-            const permitidos = colegiosVisibles(activeSession.usuario, listEst, usuariosSistema);
-            for (const est of permitidos) {
-              await SupabaseDotacionService.descargarEIntegrarColegioDesdeSupabase(est.rbd, p);
+            const permitidos = colegiosVisibles(activeSession.usuario, listEst, usersActuales);
+            if (permitidos.length >= 15) {
+              const syncKey = `slep_last_cartera_sync_${activeSession.usuario.id}_${getAlcance(activeSession.usuario)}_${p}`;
+              const lastSync = parseInt(localStorage.getItem(syncKey) || '0', 10);
+              const now = Date.now();
+              const tieneDatosLocales = allDocs.length > 0 && allCursos.length > 0;
+              const intervaloExpirado = (now - lastSync) > 20 * 60 * 1000;
+
+              if (forceCloudSync || !tieneDatosLocales || intervaloExpirado) {
+                await SupabaseDotacionService.descargarTodaLaCarteraDesdeSupabase(p);
+                localStorage.setItem(syncKey, String(now));
+              }
+            } else {
+              for (const est of permitidos) {
+                try {
+                  await SupabaseDotacionService.descargarEIntegrarColegioDesdeSupabase(est.rbd, p, undefined, forceCloudSync);
+                } catch (errEst) {
+                  console.warn(`[cargarDatos] Aviso descargando establecimiento ${est.rbd} para asesor:`, errEst);
+                }
+              }
             }
+            listEst = await listarEstablecimientos();
+            setColegios(listEst);
             allSalas = await listarTodasLasSalas();
             allCursos = await listarTodosLosCursos(p);
             allDocs = await listarTodosLosDocentesTerritorio(p);
@@ -601,33 +610,36 @@ export const App: React.FC = () => {
             setTodasLasAsignaciones(allAsigs);
             setTodosLosAsistentes(allAsist);
           } else if (defRol.alcance !== 'establecimiento') {
-            // 3. Para Super Usuario / Admin: verificar si ya hay datos en SQLite local (IndexedDB)
+            // 3. Para Super Usuario / Admin / Equipo: verificar si ya hay datos en SQLite local (IndexedDB)
             // y controlar el intervalo para no saturar la transferencia de la base de datos en cada recarga
-            const syncKey = `slep_last_cartera_sync_${p}`;
+            const syncKey = `slep_last_cartera_sync_${activeSession.usuario.id}_${getAlcance(activeSession.usuario)}_${p}`;
             const lastSync = parseInt(localStorage.getItem(syncKey) || '0', 10);
             const now = Date.now();
             const tieneDatosLocales = allDocs.length > 0 && allCursos.length > 0;
             const intervaloExpirado = (now - lastSync) > 20 * 60 * 1000; // 20 minutos de caché local
 
             if (forceCloudSync || !tieneDatosLocales || intervaloExpirado) {
-              const resCartera = await SupabaseDotacionService.descargarTodaLaCarteraDesdeSupabase(p);
+              await SupabaseDotacionService.descargarTodaLaCarteraDesdeSupabase(p);
               localStorage.setItem(syncKey, String(now));
-              if (resCartera.docentesDescargados > 0 || resCartera.cursosDescargados > 0) {
-                allSalas = await listarTodasLasSalas();
-                allCursos = await listarTodosLosCursos(p);
-                allDocs = await listarTodosLosDocentesTerritorio(p);
-                allAsigs = await listarTodasLasAsignaciones(p);
-                allAsist = await listarTodosLosAsistentesTerritorio(p);
-                setTodasLasSalas(allSalas);
-                setTodosLosCursos(allCursos);
-                setTodosLosDocentes(allDocs);
-                setTodasLasAsignaciones(allAsigs);
-                setTodosLosAsistentes(allAsist);
-              }
+              listEst = await listarEstablecimientos();
+              setColegios(listEst);
+              allSalas = await listarTodasLasSalas();
+              allCursos = await listarTodosLosCursos(p);
+              allDocs = await listarTodosLosDocentesTerritorio(p);
+              allAsigs = await listarTodasLasAsignaciones(p);
+              allAsist = await listarTodosLosAsistentesTerritorio(p);
+              setTodasLasSalas(allSalas);
+              setTodosLosCursos(allCursos);
+              setTodosLosDocentes(allDocs);
+              setTodasLasAsignaciones(allAsigs);
+              setTodosLosAsistentes(allAsist);
             }
           }
         } catch (errSync) {
           console.warn('[cargarDatos] Aviso descargando cartera desde Supabase:', errSync);
+          if (forceCloudSync) {
+            throw errSync;
+          }
         }
       }
 
@@ -648,7 +660,7 @@ export const App: React.FC = () => {
       if (defRol.alcance === 'establecimiento') {
         defaultEst = userRbd ? (listEst.find(c => c.rbd.trim() === userRbd) || null) : null;
       } else {
-        const permitidos = colegiosVisibles(activeSession.usuario, listEst, usuariosSistema);
+        const permitidos = colegiosVisibles(activeSession.usuario, listEst, usersActuales);
         if (permitidos.length > 0) {
           defaultEst = (colegioActivo && permitidos.some(c => c.rbd === colegioActivo.rbd)) ? colegioActivo : permitidos[0];
         }
@@ -1406,11 +1418,18 @@ export const App: React.FC = () => {
     AuthService.logout();
     setSession(null);
     setColegioActivo(null);
+    setColegios([]);
+    setUsuariosSistema([]);
     setSalas([]);
     setCursos([]);
     setDocentes([]);
     setAsignaciones([]);
     setAsistentes([]);
+    setTodasLasSalas([]);
+    setTodosLosCursos([]);
+    setTodosLosDocentes([]);
+    setTodasLasAsignaciones([]);
+    setTodosLosAsistentes([]);
     setVistaActiva('colegios_asesorados');
     mostrarMensaje('Sesion cerrada correctamente.');
   };
@@ -1437,24 +1456,9 @@ export const App: React.FC = () => {
               setAsistentes([]);
               setSession(newSession);
               mostrarMensaje(`¡Bienvenido, ${newSession.usuario.nombreCompleto}!`);
-              cargarDatos(periodoActivo, false, newSession);
               const defRol = getDefinicionRol(normalizarRol(newSession.usuario.role));
-              if (defRol.alcance === 'establecimiento') {
-                const targetRbd = newSession.usuario.rbdAsignado?.trim();
-                const esc = targetRbd ? colegios.find(c => c.rbd.trim() === targetRbd) : undefined;
-                if (esc) {
-                  setColegioActivo(esc);
-                  cargarDatosColegio(esc.rbd, periodoActivo, true, newSession);
-                }
-                setVistaActiva('workflow');
-              } else {
-                const permitidos = colegiosVisibles(newSession.usuario, colegios, usuariosSistema);
-                if (permitidos.length > 0) {
-                  setColegioActivo(permitidos[0]);
-                  cargarDatosColegio(permitidos[0].rbd, periodoActivo, true, newSession);
-                }
-                setVistaActiva('colegios_asesorados');
-              }
+              setVistaActiva(defRol.alcance === 'establecimiento' ? 'workflow' : 'colegios_asesorados');
+              cargarDatos(periodoActivo, false, newSession);
             }}
             onAbrirOlvidoPassword={() => setModalOlvidoPassword(true)}
           />
