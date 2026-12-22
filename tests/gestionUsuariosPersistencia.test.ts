@@ -126,6 +126,65 @@ describe('Gestión de Usuarios: Persistencia de ediciones, carteras y roles', ()
     await AuthService.eliminarUsuario('user-test-asesor-b');
   }, 30000);
 
+  it('no debe borrar carteras de otros asesores_uatp ante una asignación territorial masiva (>= 50 RBDs)', async () => {
+    const asesorBase1: UsuarioSistema = {
+      id: 'user-test-masivo-base-1',
+      username: 'asesor.masivo.base1',
+      nombreCompleto: 'Asesor Base 1',
+      email: 'asesor.masivo.base1@slepvallediguillin.cl',
+      role: 'asesor_uatp',
+      cargo: 'Asesor UATP',
+      carteraRbds: ['50001', '50002', '50003'],
+      activo: true
+    };
+
+    const asesorBase2: UsuarioSistema = {
+      id: 'user-test-masivo-base-2',
+      username: 'asesor.masivo.base2',
+      nombreCompleto: 'Asesor Base 2',
+      email: 'asesor.masivo.base2@slepvallediguillin.cl',
+      role: 'asesor_uatp',
+      cargo: 'Asesor UATP',
+      carteraRbds: ['50004', '50005'],
+      activo: true
+    };
+
+    const carteraMasiva = Array.from({ length: 55 }, (_, i) => String(50001 + i));
+    const asesorMasivo: UsuarioSistema = {
+      id: 'user-test-masivo-global',
+      username: 'asesor.masivo.global',
+      nombreCompleto: 'Asesor Masivo Global',
+      email: 'asesor.masivo.global@slepvallediguillin.cl',
+      role: 'asesor_uatp',
+      cargo: 'Asesor UATP',
+      carteraRbds: [],
+      activo: true
+    };
+
+    await AuthService.guardarUsuario(asesorBase1, 'Clave1234');
+    await AuthService.guardarUsuario(asesorBase2, 'Clave1234');
+    await AuthService.guardarUsuario(asesorMasivo, 'Clave1234');
+
+    // Asignación masiva de 55 RBDs que incluye los RBDs de los otros dos asesores
+    await AuthService.guardarUsuario({
+      ...asesorMasivo,
+      carteraRbds: carteraMasiva
+    });
+
+    const lista = await AuthService.getUsuarios();
+    const base1Despues = lista.find(u => u.id === 'user-test-masivo-base-1');
+    const base2Despues = lista.find(u => u.id === 'user-test-masivo-base-2');
+    const masivoDespues = lista.find(u => u.id === 'user-test-masivo-global');
+
+    expect(masivoDespues?.carteraRbds).toHaveLength(55);
+    expect(base1Despues?.carteraRbds).toEqual(['50001', '50002', '50003']);
+    expect(base2Despues?.carteraRbds).toEqual(['50004', '50005']);
+
+    await AuthService.eliminarUsuario('user-test-masivo-base-1');
+    await AuthService.eliminarUsuario('user-test-masivo-base-2');
+    await AuthService.eliminarUsuario('user-test-masivo-global');
+  }, 30000);
+
   it('actualizarColegiosDeAsesor debe actualizar asesorUatp incluso si el asesor cambió su nombreCompleto', async () => {
     await guardarEstablecimiento({
       id: 'est-99901',

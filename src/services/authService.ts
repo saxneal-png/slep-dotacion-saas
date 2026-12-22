@@ -1004,10 +1004,11 @@ export class AuthService {
       usuarios.push(usuario);
     }
 
-    // Si este usuario es asesor_uatp y se le asignaron RBDs en carteraRbds,
-    // desasignar esos mismos RBDs de las carteras explÃ­citas de otros asesores_uatp para evitar duplicidad.
+    // Si este usuario es asesor_uatp y se le asignaron RBDs en carteraRbds de forma acotada (< 50),
+    // desasignar esos mismos RBDs de las carteras explícitas de otros asesores_uatp para evitar duplicidad.
+    // Asignaciones masivas (>= 50 colegios) no barren las carteras del resto del equipo UATP.
     const otrosAsesoresModificados: UsuarioSistema[] = [];
-    if (usuario.role === 'asesor_uatp' && usuario.carteraRbds && usuario.carteraRbds.length > 0) {
+    if (usuario.role === 'asesor_uatp' && usuario.carteraRbds && usuario.carteraRbds.length > 0 && usuario.carteraRbds.length < 50) {
       const rbdSet = new Set(usuario.carteraRbds);
       for (let i = 0; i < usuarios.length; i++) {
         const otro = usuarios[i];

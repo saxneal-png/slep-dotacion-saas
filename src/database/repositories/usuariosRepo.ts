@@ -380,6 +380,7 @@ export async function guardarUsuariosBatchDb(usuarios: UsuarioSistema[], skipClo
             cartera_rbds_json: carteraArr,
             asesores_supervisados_json: asesoresArr,
             comunas_permitidas_json: comunasArr,
+            roles_adicionales_json: Array.isArray(u.rolesAdicionales) ? u.rolesAdicionales : [],
             activo: u.activo !== false,
             ultimo_acceso: u.ultimoAcceso || null,
             debe_cambiar_password: u.debeCambiarPassword ?? false,
