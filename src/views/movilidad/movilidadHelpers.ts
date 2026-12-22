@@ -9,6 +9,7 @@ import {
   EstadoFlujoMovilidad,
   EstadoResolucionRebote,
   EstamentoAsistente,
+  PropuestaCalce,
   SolicitudMovilidad,
   TipoVacanteDocente
 } from '../../types';
@@ -17,7 +18,12 @@ import {
   esPropuestaNoContinuidad,
   CategoriaTipoEstablecimiento
 } from '../../services/estadisticasHorasService';
-import { obtenerPlanPorCurso } from '@slep/mineduc-engine';
+import {
+  EstamentoAsistenteMotor,
+  evaluarCalceAsistenteLey21109,
+  evaluarCalceDocenteVacante,
+  obtenerPlanPorCurso
+} from '@slep/mineduc-engine';
 import {
   esRolValidadorGdp,
   esRolConsolidadorMovilidad
@@ -842,4 +848,689 @@ export function puedeVerDatosSensiblesMovilidad(
     .map(v => (v || '').trim().toLowerCase())
     .filter(Boolean);
   return candidatos.includes(creador);
+}
+
+export type FiltroCalidadContractual =
+  | 'TODAS'
+  | 'TITULAR_O_MIXTO'
+  | 'SOLO_TITULAR'
+  | 'MIXTO'
+  | 'SOLO_CONTRATA'
+  | 'REEMPLAZANTE';
+
+export type CategoriaCalidadContractual =
+  | 'SOLO_TITULAR'
+  | 'MIXTO'
+  | 'SOLO_CONTRATA'
+  | 'REEMPLAZANTE';
+
+export function clasificarCalidadContractual(params: {
+  horasTitulares: number;
+  horasContrata: number;
+  calidadJuridica?: string;
+}): CategoriaCalidadContractual {
+  const tit = Math.max(0, Number(params.horasTitulares || 0));
+  const cont = Math.max(0, Number(params.horasContrata || 0));
+  const cj = String(params.calidadJuridica || '').toUpperCase();
+  if (cj === 'REEMPLAZANTE' && tit <= 0) {
+    return 'REEMPLAZANTE';
+  }
+  if (tit > 0 && cont > 0) {
+    return 'MIXTO';
+  }
+  if (tit > 0) {
+    return 'SOLO_TITULAR';
+  }
+  return 'SOLO_CONTRATA';
+}
+
+export function cumpleFiltroCalidadContractual(
+  params: {
+    horasTitulares: number;
+    horasContrata: number;
+    calidadJuridica?: string;
+  },
+  filtro: FiltroCalidadContractual
+): boolean {
+  if (filtro === 'TODAS') return true;
+  const cat = clasificarCalidadContractual(params);
+  if (filtro === 'TITULAR_O_MIXTO') {
+    return cat === 'SOLO_TITULAR' || cat === 'MIXTO';
+  }
+  return cat === filtro;
+}
+
+export function esTitularOIndefinidoPrioritario(params: {
+  horasTitulares: number;
+  horasContrata: number;
+  calidadJuridica?: string;
+}): number {
+  const cat = clasificarCalidadContractual(params);
+  if (cat === 'SOLO_TITULAR') return 0;
+  if (cat === 'MIXTO') return 1;
+  if (cat === 'SOLO_CONTRATA') return 2;
+  return 3;
+}
+
+export interface ContradiccionIntraEscuelaItem {
+  id: string;
+  rbd: string;
+  establecimientoNombre: string;
+  comuna: string;
+  tipoPersonal: 'DOCENTE' | 'ASISTENTE';
+  vacanteId: string;
+  vacanteTitulo: string;
+  vacanteHoras: number;
+  funcionarioId: string;
+  funcionarioNombre: string;
+  funcionarioRun: string;
+  funcionarioCalidad: string;
+  funcionarioHoras: number;
+  funcionarioEstadoOrigen: string;
+  motivoCoincidencia: string;
+}
+
+const STOPWORDS_CONTRADICCION = new Set([
+  'para',
+  'con',
+  'por',
+  'del',
+  'las',
+  'los',
+  'una',
+  'uno',
+  'sin',
+  'mas',
+  'que',
+  'sobre',
+  'horas',
+  'hora',
+  'aula',
+  'docente',
+  'profesor',
+  'profesora',
+  'cargo',
+  'funcion',
+  'apoyo',
+  'plan',
+  'general',
+  'vacante',
+  'necesidad',
+  'reemplazo',
+  'escuela',
+  'liceo',
+  'educacion',
+  'basica',
+  'media',
+  'taller',
+  'asignatura',
+  'otro',
+  'otros',
+  'curso',
+  'cursos',
+  'programa'
+]);
+
+function normalizarTextoSimple(texto?: string | null): string {
+  return String(texto || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extraerFrasesYTokens(textos: Array<string | undefined | null>): {
+  frases: string[];
+  tokens: Set<string>;
+} {
+  const frasesSet = new Set<string>();
+  const tokens = new Set<string>();
+  for (const t of textos) {
+    const norm = normalizarTextoSimple(t);
+    if (!norm || norm.length < 3) continue;
+    frasesSet.add(norm);
+    for (const part of norm.split(' ')) {
+      if (part.length >= 4 && !STOPWORDS_CONTRADICCION.has(part)) {
+        tokens.add(part);
+      }
+    }
+  }
+  return { frases: Array.from(frasesSet), tokens };
+}
+
+function buscarCoincidenciaTextual(
+  a: { frases: string[]; tokens: Set<string> },
+  b: { frases: string[]; tokens: Set<string> }
+): string | null {
+  for (const fa of a.frases) {
+    if (fa.length < 4) continue;
+    for (const fb of b.frases) {
+      if (fb.length < 4) continue;
+      if (fa === fb) {
+        return `Coincidencia exacta en función/asignatura: "${fa}"`;
+      }
+      if (
+        (fa.length >= 6 && fb.includes(fa)) ||
+        (fb.length >= 6 && fa.includes(fb))
+      ) {
+        const ref = fa.length <= fb.length ? fa : fb;
+        return `Perfil relacionado: "${ref}"`;
+      }
+    }
+  }
+  for (const ta of a.tokens) {
+    if (b.tokens.has(ta)) {
+      return `Término común en función/asignatura: "${ta}"`;
+    }
+  }
+  return null;
+}
+
+const ESTAMENTOS_ESPECIFICOS_DOCENTE = new Set([
+  'DOCENTE_DIFERENCIAL',
+  'EDUCADORA_PARVULO',
+  'PROFESIONAL_PAE',
+  'DIRECTIVO_UTP'
+]);
+
+const REGEX_ESTAMENTO_VACANTE: Record<string, RegExp> = {
+  DOCENTE_DIFERENCIAL: /\b(diferencial|pie|educacion especial|decreto 170|tel|nea|nee|recurso)\b/i,
+  EDUCADORA_PARVULO: /\b(parvulo|parvularia|prebasica|pre-basica|kinder|prekinder|nt1|nt2|sala cuna|jardin)\b/i,
+  PROFESIONAL_PAE: /\b(psicolog|fonoaudiolog|terapeuta|kinesiolog|trabajador social|asistente social|dupla|pae|convivencia)\b/i,
+  DIRECTIVO_UTP: /\b(utp|jefe tecnico|jefa tecnica|director|directora|subdirector|inspector general|orientador|curriculista|evaluador)\b/i
+};
+
+export function detectarContradiccionesIntraEscuela(params: {
+  vacantesBolsaUnificada: Docente[];
+  docentesNoVacantes: Docente[];
+  asistentesTerritorio: AsistenteEducacion[];
+  solicitudes: SolicitudMovilidad[];
+  remanentes: RemanenteItem[];
+  asignacionesTerritorio: AsignacionHoraria[];
+  colegiosByRbd: Map<string, Establecimiento>;
+  asignaturasPorCubrirPorVacante: Map<string, ResumenAsignaturasVacante>;
+  periodoActivo: number;
+}): {
+  lista: ContradiccionIntraEscuelaItem[];
+  porVacanteId: Map<string, ContradiccionIntraEscuelaItem[]>;
+  porFuncionarioId: Map<string, ContradiccionIntraEscuelaItem[]>;
+} {
+  const {
+    vacantesBolsaUnificada,
+    docentesNoVacantes,
+    asistentesTerritorio,
+    solicitudes,
+    remanentes,
+    asignacionesTerritorio,
+    colegiosByRbd,
+    asignaturasPorCubrirPorVacante,
+    periodoActivo
+  } = params;
+
+  const solicitudesActivasPorDocId = new Map<string, SolicitudMovilidad[]>();
+  for (const s of solicitudes) {
+    if (
+      s.estadoFlujo === 'CONSOLIDADO' ||
+      s.estadoFlujo === 'RESOLUCION_EMITIDA' ||
+      s.estadoFlujo === 'RECHAZADO'
+    ) {
+      continue;
+    }
+    const prev = solicitudesActivasPorDocId.get(s.docenteId) || [];
+    prev.push(s);
+    solicitudesActivasPorDocId.set(s.docenteId, prev);
+  }
+
+  const remanentePorDocId = new Map<string, RemanenteItem>();
+  for (const r of remanentes) {
+    remanentePorDocId.set(r.docente.id, r);
+  }
+
+  // Asignaturas actuales por docente y RBD
+  const asigsPorDocRbd = new Map<string, string[]>();
+  for (const a of asignacionesTerritorio) {
+    if (a.periodo !== undefined && a.periodo !== periodoActivo) continue;
+    if (!a.docenteId || !a.asignatura) continue;
+    const key = `${a.rbd}__${a.docenteId}`;
+    const prev = asigsPorDocRbd.get(key) || [];
+    if (!prev.includes(a.asignatura)) prev.push(a.asignatura);
+    asigsPorDocRbd.set(key, prev);
+  }
+
+  interface CandidatoPool {
+    id: string;
+    rbd: string;
+    tipoPersonal: 'DOCENTE' | 'ASISTENTE';
+    nombre: string;
+    run: string;
+    calidadLabel: string;
+    horas: number;
+    estadoOrigen: string;
+    estamentoDocente?: string;
+    estamentoAsistente?: string;
+    perfil: { frases: string[]; tokens: Set<string> };
+  }
+
+  const poolPorRbd = new Map<string, CandidatoPool[]>();
+  const addToPool = (item: CandidatoPool) => {
+    const arr = poolPorRbd.get(item.rbd) || [];
+    arr.push(item);
+    poolPorRbd.set(item.rbd, arr);
+  };
+
+  for (const d of docentesNoVacantes) {
+    const sols = (solicitudesActivasPorDocId.get(d.id) || []).filter(
+      s => s.carril === 'NO_CONTINUIDAD_TITULAR' || s.carril === 'HORAS_REMANENTES'
+    );
+    const tieneMarcaGdp =
+      esPropuestaNoContinuidad(d.propuestaGdp) ||
+      esPropuestaNoContinuidad(d.situacionFinalGdp);
+    const rem = remanentePorDocId.get(d.id);
+
+    if (!tieneMarcaGdp && sols.length === 0 && !rem) continue;
+
+    const origenes: string[] = [];
+    if (sols.some(s => s.carril === 'NO_CONTINUIDAD_TITULAR')) {
+      origenes.push('Cola No Continuidad');
+    } else if (tieneMarcaGdp) {
+      origenes.push('Propuesta GDP No Continuidad');
+    }
+    if (sols.some(s => s.carril === 'HORAS_REMANENTES') || rem) {
+      origenes.push(rem ? `Horas Remanentes (+${rem.horasRemanentes}h)` : 'Horas Remanentes');
+    }
+
+    const desg = calcularDesgloseTitularContrata(d);
+    const cat = clasificarCalidadContractual({
+      horasTitulares: desg.horasTitulares,
+      horasContrata: desg.horasContrata,
+      calidadJuridica: d.calidadJuridica
+    });
+    const calidadLabel =
+      cat === 'SOLO_TITULAR'
+        ? 'Titular'
+        : cat === 'MIXTO'
+        ? `Mixto (${desg.horasTitulares}h Tit. / ${desg.horasContrata}h Cont.)`
+        : cat === 'REEMPLAZANTE'
+        ? 'Reemplazante'
+        : 'Contrata';
+
+    const asigsActuales = asigsPorDocRbd.get(`${d.rbd}__${d.id}`) || [];
+    const textosPerfil = [
+      d.asignaturaPrincipal,
+      d.cargoInstitucional,
+      d.funcionPrincipal,
+      ...asigsActuales
+    ];
+
+    addToPool({
+      id: d.id,
+      rbd: d.rbd,
+      tipoPersonal: 'DOCENTE',
+      nombre: `${d.nombres} ${d.apellidos}`.trim(),
+      run: d.run,
+      calidadLabel,
+      horas: Number(d.horasContrato || 0),
+      estadoOrigen: origenes.join(' · '),
+      estamentoDocente: d.estamento,
+      perfil: extraerFrasesYTokens(textosPerfil)
+    });
+  }
+
+  for (const a of asistentesTerritorio) {
+    if (a.esVacanteNn) continue;
+    const solsAst = (solicitudesActivasPorDocId.get(a.id) || []).filter(
+      s => s.carril === 'NO_CONTINUIDAD_ASISTENTE_INDEFINIDO'
+    );
+    const tieneMarcaGdp =
+      esPropuestaNoContinuidad(a.propuestaGdp) ||
+      esPropuestaNoContinuidad(a.situacionFinalGdp);
+
+    if (!tieneMarcaGdp && solsAst.length === 0) continue;
+
+    const desg = calcularDesgloseAsistente(a);
+    const cat = clasificarCalidadContractual({
+      horasTitulares: desg.horasIndefinidas,
+      horasContrata: desg.horasPlazoFijo,
+      calidadJuridica: a.esReemplazo ? 'REEMPLAZANTE' : undefined
+    });
+    const calidadLabel =
+      cat === 'SOLO_TITULAR'
+        ? 'Indefinido'
+        : cat === 'MIXTO'
+        ? `Mixto (${desg.horasIndefinidas}h Ind. / ${desg.horasPlazoFijo}h PF)`
+        : cat === 'REEMPLAZANTE'
+        ? 'Reemplazo'
+        : 'Plazo Fijo';
+
+    addToPool({
+      id: a.id,
+      rbd: a.rbd,
+      tipoPersonal: 'ASISTENTE',
+      nombre: `${a.nombres} ${a.apellidos}`.trim(),
+      run: a.run,
+      calidadLabel,
+      horas: Number(a.horasContrato || 0),
+      estadoOrigen:
+        solsAst.length > 0 ? 'Cola AA.EE. Ley 21.109' : 'Propuesta GDP AA.EE.',
+      estamentoAsistente: a.estamento,
+      perfil: extraerFrasesYTokens([a.cargoFuncion, a.descripcionFuncionGdp])
+    });
+  }
+
+  const lista: ContradiccionIntraEscuelaItem[] = [];
+  const porVacanteId = new Map<string, ContradiccionIntraEscuelaItem[]>();
+  const porFuncionarioId = new Map<string, ContradiccionIntraEscuelaItem[]>();
+  const vistos = new Set<string>();
+
+  for (const v of vacantesBolsaUnificada) {
+    const candidatos = poolPorRbd.get(v.rbd);
+    if (!candidatos || candidatos.length === 0) continue;
+
+    const esVacanteAsistente = v.id.startsWith('vac_ast_');
+    const tipoVac: 'DOCENTE' | 'ASISTENTE' = esVacanteAsistente
+      ? 'ASISTENTE'
+      : 'DOCENTE';
+    const est = colegiosByRbd.get(v.rbd);
+    const resumenAsig = esVacanteAsistente
+      ? undefined
+      : asignaturasPorCubrirPorVacante.get(v.id);
+    const directasTextos = (resumenAsig?.directas || []).map(d => d.asignatura);
+
+    const textosVacante = [
+      v.asignaturaPrincipal,
+      v.cargoInstitucional,
+      v.funcionPrincipal,
+      ...directasTextos
+    ];
+    const perfilVacante = extraerFrasesYTokens(textosVacante);
+    const textoPlanoVacante = normalizarTextoSimple(textosVacante.join(' '));
+    const vacanteTitulo =
+      (v.asignaturaPrincipal || v.cargoInstitucional || `${v.nombres} ${v.apellidos}`)
+        .trim() || 'Vacante sin título';
+
+    for (const c of candidatos) {
+      if (c.tipoPersonal !== tipoVac) continue;
+      if (c.id === v.id) continue;
+
+      let motivo: string | null = null;
+      if (tipoVac === 'ASISTENTE') {
+        if (c.estamentoAsistente && v.funcionPrincipal === c.estamentoAsistente) {
+          motivo = `Mismo estamento AA.EE. (${ETIQUETAS_ESTAMENTO_ASISTENTE[c.estamentoAsistente as EstamentoAsistente]?.label || c.estamentoAsistente})`;
+        } else {
+          motivo = buscarCoincidenciaTextual(c.perfil, perfilVacante);
+        }
+      } else {
+        motivo = buscarCoincidenciaTextual(c.perfil, perfilVacante);
+        if (
+          !motivo &&
+          c.estamentoDocente &&
+          ESTAMENTOS_ESPECIFICOS_DOCENTE.has(c.estamentoDocente)
+        ) {
+          const rx = REGEX_ESTAMENTO_VACANTE[c.estamentoDocente];
+          if (rx && rx.test(textoPlanoVacante)) {
+            motivo = `Mismo estamento (${etiquetaEstamentoDocente(c.estamentoDocente).label})`;
+          }
+        }
+      }
+
+      if (!motivo) continue;
+
+      const key = `${v.id}__${c.id}`;
+      if (vistos.has(key)) continue;
+      vistos.add(key);
+
+      const item: ContradiccionIntraEscuelaItem = {
+        id: key,
+        rbd: v.rbd,
+        establecimientoNombre: est?.nombre || `RBD ${v.rbd}`,
+        comuna: est?.comuna || '',
+        tipoPersonal: tipoVac,
+        vacanteId: v.id,
+        vacanteTitulo,
+        vacanteHoras: Number(v.horasContrato || 0),
+        funcionarioId: c.id,
+        funcionarioNombre: c.nombre,
+        funcionarioRun: c.run,
+        funcionarioCalidad: c.calidadLabel,
+        funcionarioHoras: c.horas,
+        funcionarioEstadoOrigen: c.estadoOrigen,
+        motivoCoincidencia: motivo
+      };
+
+      lista.push(item);
+
+      const arrV = porVacanteId.get(v.id) || [];
+      arrV.push(item);
+      porVacanteId.set(v.id, arrV);
+
+      const arrF = porFuncionarioId.get(c.id) || [];
+      arrF.push(item);
+      porFuncionarioId.set(c.id, arrF);
+    }
+  }
+
+  lista.sort((a, b) =>
+    a.establecimientoNombre.localeCompare(b.establecimientoNombre, 'es')
+  );
+
+  return { lista, porVacanteId, porFuncionarioId };
+}
+
+export interface PreEvaluacionCalceUI {
+  semaforo: 'VERDE' | 'AMARILLO' | 'ROJO';
+  indiceCompatibilidad: number;
+  bloqueaConsolidacion: boolean;
+  motivoBloqueo?: string;
+  alertas: string[];
+  resumenCorto: string;
+  horasResultantes: number;
+  minutosTotales: number;
+  generaRebote: boolean;
+  yaExisteDuplicadoEnEscenario: boolean;
+}
+
+export function preEvaluarCalceRapido(params: {
+  origen: OrigenSeleccionado;
+  vacante: Docente;
+  docenteOrigen?: Docente | null;
+  colegiosByRbd: Map<string, Establecimiento>;
+  esTrasladoCompleto?: boolean;
+  tipoCobertura?: 'DEFINITIVA' | 'TRANSITORIA_CONDICIONAL';
+  propuestasEscenario?: PropuestaCalce[];
+}): PreEvaluacionCalceUI {
+  const {
+    origen,
+    vacante,
+    docenteOrigen,
+    colegiosByRbd,
+    esTrasladoCompleto = !origen.carrilLabel.toLowerCase().includes('remanente'),
+    tipoCobertura = vacante.vacanteCondicional ? 'TRANSITORIA_CONDICIONAL' : 'DEFINITIVA',
+    propuestasEscenario = []
+  } = params;
+
+  const horasOrigen = Number(docenteOrigen?.horasContrato ?? origen.horas ?? 0);
+  const horasVacante = Number(vacante.horasContrato || 0);
+  const generaRebote = Boolean(
+    esTrasladoCompleto &&
+      origen.rbdOrigen &&
+      origen.rbdOrigen !== vacante.rbd &&
+      !origen.carrilLabel.toLowerCase().includes('remanente')
+  );
+
+  // a) Detección de duplicado exacto en el escenario activo
+  const yaExiste = propuestasEscenario.some(
+    p => p.docenteOrigenId === origen.docenteId && p.vacanteDestinoId === vacante.id
+  );
+  if (yaExiste) {
+    return {
+      semaforo: 'ROJO',
+      indiceCompatibilidad: 0,
+      bloqueaConsolidacion: true,
+      motivoBloqueo: 'Este calce ya existe en el escenario activo.',
+      alertas: [],
+      resumenCorto: `Ya asignado · ${horasOrigen}h → ${horasVacante}h`,
+      horasResultantes: horasVacante,
+      minutosTotales: Math.round(horasVacante * 60),
+      generaRebote,
+      yaExisteDuplicadoEnEscenario: true
+    };
+  }
+
+  // b) Detección de cruce incompatible de estamento (Docente ↔ Asistente Ley 21.109)
+  const esOrigenAsistente = origen.estamentoPersonal === 'ASISTENTE';
+  const esVacanteAsistente = vacante.id.startsWith('vac_ast_');
+  if (esOrigenAsistente !== esVacanteAsistente) {
+    return {
+      semaforo: 'ROJO',
+      indiceCompatibilidad: 0,
+      bloqueaConsolidacion: true,
+      motivoBloqueo:
+        'Incompatibilidad de estamento: Docente no puede calzar en vacante de Asistente Ley 21.109 ni viceversa.',
+      alertas: [],
+      resumenCorto: esOrigenAsistente
+        ? 'Requiere vacante AA.EE.'
+        : 'Requiere vacante Docente',
+      horasResultantes: horasVacante,
+      minutosTotales: Math.round(horasVacante * 60),
+      generaRebote: false,
+      yaExisteDuplicadoEnEscenario: false
+    };
+  }
+
+  // c) Minutos adicionales ya comprometidos para el mismo funcionario en el escenario (si no es traslado completo)
+  const minutosAdicionalesEscenario = esTrasladoCompleto
+    ? 0
+    : propuestasEscenario
+        .filter(p => p.docenteOrigenId === origen.docenteId && p.vacanteDestinoId !== vacante.id)
+        .reduce((acc, p) => acc + Math.max(0, Number(p.minutosAsignados || 0)), 0);
+
+  const estOrig = colegiosByRbd.get(origen.rbdOrigen);
+  const estDest = colegiosByRbd.get(vacante.rbd);
+
+  // d) Evaluación Asistente Ley 21.109
+  if (esOrigenAsistente && esVacanteAsistente) {
+    const estamentoOrigen = (origen.categoriaAsistente || 'ADMINISTRATIVO') as EstamentoAsistenteMotor;
+    const estamentoVacante = (vacante.funcionPrincipal || 'ADMINISTRATIVO') as EstamentoAsistenteMotor;
+    const resAst = evaluarCalceAsistenteLey21109({
+      asistenteId: origen.docenteId,
+      calidadJuridica: origen.calidadJuridica || 'INDEFINIDO',
+      estamentoOrigen,
+      cargoFuncionOrigen: origen.asignatura,
+      horasContratoActual: origen.horas,
+      horasIndefinidasActuales: origen.horasTitulares,
+      minutosAdicionalesEscenario,
+      horasConservadasEnOrigen: esTrasladoCompleto ? 0 : origen.horas,
+      rbdOrigen: origen.rbdOrigen,
+      comunaOrigen: estOrig?.comuna,
+      esTrasladoCompleto,
+      carril: 'NO_CONTINUIDAD_ASISTENTE_INDEFINIDO',
+      vacanteId: vacante.id,
+      rbdDestino: vacante.rbd,
+      estamentoVacante,
+      cargoFuncionVacante: vacante.asignaturaPrincipal || vacante.cargoInstitucional,
+      horasVacante,
+      fuenteDestino: inferirFuenteVacante(vacante),
+      comunaDestino: estDest?.comuna,
+      esVacanteCondicional: Boolean(vacante.vacanteCondicional),
+      tipoCobertura
+    });
+
+    const partes: string[] = [];
+    if (resAst.degradacionEstamento) {
+      partes.push('Degradación de estamento');
+    } else if (resAst.estamentoCompatible) {
+      partes.push('Estamento compatible');
+    }
+    if (resAst.distanciaKm === 0) {
+      partes.push('Misma comuna');
+    } else if (resAst.distanciaKm > 0) {
+      partes.push(`${resAst.distanciaKm} km`);
+    }
+    partes.push(`${origen.horas}h → ${horasVacante}h`);
+
+    const semaforo: 'VERDE' | 'AMARILLO' | 'ROJO' = resAst.bloqueaConsolidacion
+      ? 'ROJO'
+      : resAst.alertasNormativas.length > 0 || resAst.indiceCompatibilidad < 75
+      ? 'AMARILLO'
+      : 'VERDE';
+
+    return {
+      semaforo,
+      indiceCompatibilidad: resAst.indiceCompatibilidad,
+      bloqueaConsolidacion: resAst.bloqueaConsolidacion,
+      motivoBloqueo: resAst.motivoBloqueo,
+      alertas: resAst.alertasNormativas,
+      resumenCorto: partes.join(' · '),
+      horasResultantes: Number((resAst.minutosTotalesMultiEscuela / 60).toFixed(1)),
+      minutosTotales: resAst.minutosTotalesMultiEscuela,
+      generaRebote,
+      yaExisteDuplicadoEnEscenario: false
+    };
+  }
+
+  // e) Evaluación Docente ↔ Vacante Docente
+  const resDoc = evaluarCalceDocenteVacante({
+    docenteId: origen.docenteId,
+    calidadJuridica: docenteOrigen?.calidadJuridica || origen.calidadJuridica,
+    asignaturaDocente: origen.asignatura || docenteOrigen?.asignaturaPrincipal,
+    tituloMencion: docenteOrigen?.titulo,
+    aplicaArticulo69: origen.aplicaArticulo69 ?? Boolean(docenteOrigen?.aplicaArticulo69),
+    horasContratoActual: horasOrigen,
+    horasTitularesActuales: origen.horasTitulares,
+    minutosAdicionalesEscenario,
+    horasConservadasEnOrigen: esTrasladoCompleto ? 0 : horasOrigen,
+    fuenteOrigen: docenteOrigen ? inferirFuenteDocente(docenteOrigen) : undefined,
+    rbdOrigen: origen.rbdOrigen,
+    porcentajePrioritariosOrigen: estOrig?.porcentajePrioritarios,
+    comunaOrigen: estOrig?.comuna,
+    esTrasladoCompleto,
+    vacanteId: vacante.id,
+    rbdDestino: vacante.rbd,
+    horasVacante,
+    horasPedagogicasVacante: Number(vacante.horasAula || 0),
+    asignaturaVacante: vacante.asignaturaPrincipal || vacante.apellidos,
+    fuenteDestino: inferirFuenteVacante(vacante),
+    porcentajePrioritariosDestino: estDest?.porcentajePrioritarios ?? 75,
+    comunaDestino: estDest?.comuna,
+    esVacanteCondicional: Boolean(vacante.vacanteCondicional),
+    tipoCobertura
+  });
+
+  const partes: string[] = [];
+  if (resDoc.puntajeIdoneidad >= 100) {
+    partes.push('Especialidad exacta');
+  } else if (resDoc.puntajeIdoneidad >= 75) {
+    partes.push('Especialidad afín');
+  } else if (resDoc.puntajeIdoneidad >= 55) {
+    partes.push('Habilitación generalista');
+  } else {
+    partes.push('Especialidad distinta');
+  }
+  if (resDoc.distanciaKm === 0) {
+    partes.push('Misma comuna');
+  } else if (resDoc.distanciaKm > 0) {
+    partes.push(`${resDoc.distanciaKm} km`);
+  }
+  partes.push(`${origen.horas}h → ${horasVacante}h`);
+
+  const semaforo: 'VERDE' | 'AMARILLO' | 'ROJO' = resDoc.bloqueaConsolidacion
+    ? 'ROJO'
+    : resDoc.alertasNormativas.length > 0 || resDoc.indiceCompatibilidad < 75
+    ? 'AMARILLO'
+    : 'VERDE';
+
+  return {
+    semaforo,
+    indiceCompatibilidad: resDoc.indiceCompatibilidad,
+    bloqueaConsolidacion: resDoc.bloqueaConsolidacion,
+    motivoBloqueo: resDoc.motivoBloqueo,
+    alertas: resDoc.alertasNormativas,
+    resumenCorto: partes.join(' · '),
+    horasResultantes: Number((resDoc.minutosTotalesMultiEscuela / 60).toFixed(1)),
+    minutosTotales: resDoc.minutosTotalesMultiEscuela,
+    generaRebote,
+    yaExisteDuplicadoEnEscenario: false
+  };
 }

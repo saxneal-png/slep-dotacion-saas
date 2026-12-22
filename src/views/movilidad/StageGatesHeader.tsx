@@ -1,15 +1,17 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
   Award,
+  CheckCircle2,
+  ChevronDown,
   Copy,
   FileCheck2,
   FileSpreadsheet,
   FileText,
   History,
   Layers,
-  Lock,
+  MoreHorizontal,
   PauseCircle,
   Plus,
   Printer,
@@ -18,7 +20,7 @@ import {
   Scale,
   ScanSearch,
   Sparkles,
-  Unlock
+  X
 } from 'lucide-react';
 import { EscenarioCalce } from '../../types';
 import { EstadoPausaRevision } from '../../types/authTypes';
@@ -34,6 +36,8 @@ export interface StageGatesHeaderProps {
   operacionEnCurso: string | null;
   escenariosCount: number;
   escenarioActivo: EscenarioCalce | null;
+  escenarios?: EscenarioCalce[];
+  onChangeEscenarioActivoId?: (id: string) => void;
   pausaRevision: EstadoPausaRevision | null;
   previewNnPendientes: number;
   proyeccionTechoPiso: ProyeccionTechoPisoHoras | null;
@@ -81,6 +85,8 @@ export interface StageGatesHeaderProps {
   syncPendientes: number;
   onReintentarSync: () => void;
   reintentandoSync: boolean;
+  contradiccionesIntraEscuelaCount?: number;
+  onAbrirContradicciones?: () => void;
 }
 
 export const StageGatesHeader: React.FC<StageGatesHeaderProps> = ({
@@ -91,6 +97,8 @@ export const StageGatesHeader: React.FC<StageGatesHeaderProps> = ({
   operacionEnCurso,
   escenariosCount,
   escenarioActivo,
+  escenarios,
+  onChangeEscenarioActivoId,
   pausaRevision,
   previewNnPendientes,
   proyeccionTechoPiso,
@@ -116,8 +124,32 @@ export const StageGatesHeader: React.FC<StageGatesHeaderProps> = ({
   onExportarVacantesConcurso,
   syncPendientes,
   onReintentarSync,
-  reintentandoSync
+  reintentandoSync,
+  contradiccionesIntraEscuelaCount = 0,
+  onAbrirContradicciones
 }) => {
+  const [menuAbierto, setMenuAbierto] = useState(false);
+  const [pasoDetalle, setPasoDetalle] = useState<1 | 2 | 3 | 4 | 5 | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuAbierto) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuAbierto(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuAbierto(false);
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menuAbierto]);
+
   const gate1Abierta = Boolean(pausaRevision?.activa) && previewNnPendientes === 0;
   const gate2Abierta =
     kpis.egresosEnTramite === 0 && kpis.egresosArt19SinReposicionFirme === 0;
@@ -148,632 +180,591 @@ export const StageGatesHeader: React.FC<StageGatesHeaderProps> = ({
   const hitosProximos = hitosAndon.filter(h => h.estado === 'PROXIMO_VENCER');
   const hitoUrgente = hitosAtrasados[0] || hitosProximos[0] || null;
 
+  const pasos: Array<{
+    num: 1 | 2 | 3 | 4 | 5;
+    titulo: string;
+    resumen: string;
+    estado: 'ok' | 'alerta' | 'pendiente';
+  }> = [
+    {
+      num: 1,
+      titulo: 'Cierre y NN',
+      resumen:
+        previewNnPendientes === 0
+          ? pausaRevision?.activa
+            ? 'Pausa activa · 0 pend.'
+            : '0 pend. · Pausa inact.'
+          : `${previewNnPendientes} NN pend.`,
+      estado: gate1Abierta ? 'ok' : previewNnPendientes > 0 ? 'alerta' : 'pendiente'
+    },
+    {
+      num: 2,
+      titulo: 'Egresos GDP',
+      resumen: `${kpis.egresosConfirmados} conf. · ${kpis.egresosEnTramite} trám.`,
+      estado: gate2Abierta ? 'ok' : kpis.egresosEnTramite > 0 ? 'alerta' : 'pendiente'
+    },
+    {
+      num: 3,
+      titulo: 'Cola Prioritaria',
+      resumen:
+        kpis.ncTitularesPendientesCount > 0
+          ? `${totalColaPriorizada} · ${kpis.ncTitularesPendientesCount} sin form.`
+          : `${totalColaPriorizada} en cola`,
+      estado: gate3Abierta
+        ? 'ok'
+        : kpis.ncTitularesPendientesCount > 0
+        ? 'alerta'
+        : 'pendiente'
+    },
+    {
+      num: 4,
+      titulo: 'Simulación',
+      resumen: `${metricasEscenario.propuestasValidas} vál. · ${metricasEscenario.propuestasBloqueadas} bloq.`,
+      estado: gate4Abierta
+        ? 'ok'
+        : metricasEscenario.propuestasBloqueadas > 0 ||
+          metricasEscenario.rebotesPendientesCount > 0 ||
+          metricasEscenario.trasladosSinFirmaCount > 0
+        ? 'alerta'
+        : 'pendiente'
+    },
+    {
+      num: 5,
+      titulo: 'Actos GDP',
+      resumen: esResolucionEmitida
+        ? escenarioActivo?.numeroResolucion || 'Res. emitida'
+        : esConsolidado
+        ? 'Aplicado · Falta Res.'
+        : 'Pendiente',
+      estado: esResolucionEmitida ? 'ok' : esConsolidado ? 'alerta' : 'pendiente'
+    }
+  ];
+
+  const handleClickPaso = (num: 1 | 2 | 3 | 4 | 5) => {
+    if (num === 2) {
+      onSelectSubTabCola('egresos_gdp');
+      setPasoDetalle(prev => (prev === 2 ? null : 2));
+      return;
+    }
+    if (num === 3) {
+      onSelectSubTabCola('no_continuidad');
+      setPasoDetalle(prev => (prev === 3 ? null : 3));
+      return;
+    }
+    setPasoDetalle(prev => (prev === num ? null : num));
+  };
+
+  const ejecutarAccionMenu = (fn?: () => void) => {
+    setMenuAbierto(false);
+    fn?.();
+  };
+
   return (
-    <div className="card-elevated p-4 sm:p-5 space-y-4">
-      {/* Encabezado Principal + Acciones de Escenario */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-600 to-cyan-600 text-white flex items-center justify-center shadow-sm shrink-0">
-            <ArrowRightLeft className="w-5 h-5" />
+    <div className="card-elevated p-3.5 sm:p-4 space-y-3">
+      {/* ══ Fila 1: Cabecera Ejecutiva Única + Andon de Estado y Sincronización ══ */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-cyan-600 text-white flex items-center justify-center shadow-xs shrink-0">
+            <ArrowRightLeft className="w-4 h-4" />
           </div>
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-lg font-black text-slate-900 dark:text-white tracking-tight">
-                Mesa Territorial de Movilidad &amp; Calce SLEP {periodoActivo}
-              </h1>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-indigo-100 text-indigo-800 border border-indigo-200">
-                Motor en Minutos Enteros
-              </span>
-              {escenarioActivo && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-slate-900 text-white tabular-nums">
-                  v{escenarioActivo.version ?? 1}
-                </span>
-              )}
-              {esResolucionEmitida && (
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-cyan-600 text-white border border-cyan-700">
-                  RESOLUCION_EMITIDA{' '}
-                  {escenarioActivo?.numeroResolucion
-                    ? `· Res. Ex. ${escenarioActivo.numeroResolucion}`
+          <h1 className="text-base font-black text-slate-900 dark:text-white tracking-tight whitespace-nowrap">
+            Mesa de Movilidad {periodoActivo}
+          </h1>
+
+          {/* Selector rápido de escenario si se provee */}
+          {escenarios && escenarios.length > 0 && onChangeEscenarioActivoId && (
+            <select
+              aria-label="Escenario activo"
+              value={escenarioActivo?.id || ''}
+              onChange={e => onChangeEscenarioActivoId(e.target.value)}
+              className="max-w-[210px] px-2.5 py-1 text-xs font-bold bg-slate-50 border border-slate-300 rounded-xl text-slate-800 truncate"
+            >
+              {escenarios.map(esc => (
+                <option key={esc.id} value={esc.id}>
+                  {esc.nombre}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* Píldora Andon: Borrador vs Aplicado */}
+          {escenarioActivo ? (
+            esResolucionEmitida ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-cyan-100 text-cyan-950 border border-cyan-300">
+                <Award className="w-3.5 h-3.5 text-cyan-700 shrink-0" />
+                <span>
+                  Resolución Emitida
+                  {escenarioActivo.numeroResolucion
+                    ? ` · ${escenarioActivo.numeroResolucion}`
                     : ''}
                 </span>
-              )}
-              {syncPendientes > 0 && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 border border-amber-300 tabular-nums">
-                  <span>
-                    {syncPendientes} {syncPendientes === 1 ? 'cambio' : 'cambios'} sin sincronizar
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onReintentarSync}
-                    disabled={reintentandoSync}
-                    className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-amber-700 hover:bg-amber-800 text-white text-[10px] font-black transition-colors disabled:opacity-50"
-                  >
-                    <RefreshCw className={`w-2.5 h-2.5 ${reintentandoSync ? 'animate-spin' : ''}`} />
-                    <span>{reintentandoSync ? 'Reintentando...' : 'Reintentar'}</span>
-                  </button>
+              </span>
+            ) : esConsolidado ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-950 border border-emerald-300">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <span>Aplicado en nómina · Pendiente Resolución</span>
+              </span>
+            ) : (
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 text-amber-950 border border-amber-300"
+                title={`Escenario "${escenarioActivo.nombre}" en simulación: aún no altera las escuelas reales`}
+              >
+                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
+                <span>
+                  Borrador · No modifica escuelas
+                  {!escenarios ? ` (${escenarioActivo.nombre})` : ''}
                 </span>
-              )}
-            </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Flujo gobernado en 5 Compuertas UATP ↔ GDP: saneamiento NN, egresos condicionales, cola Ley 20.903 / Ley 21.109, calce bipartito y actos administrativos.
-            </p>
-          </div>
+              </span>
+            )
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-300">
+              Sin escenario activo
+            </span>
+          )}
+
+          {/* Píldora Andon: Sincronización / Operación en curso */}
+          {operacionEnCurso ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-800 border border-indigo-200">
+              <RefreshCw className="w-3 h-3 animate-spin shrink-0" />
+              <span className="truncate max-w-[220px]">{operacionEnCurso}</span>
+            </span>
+          ) : syncPendientes > 0 ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-950 border border-amber-300 tabular-nums">
+              <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
+              <span>{syncPendientes} pend.</span>
+              <button
+                type="button"
+                onClick={onReintentarSync}
+                disabled={reintentandoSync}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-700 hover:bg-amber-800 text-white text-[10px] font-bold disabled:opacity-50"
+              >
+                <RefreshCw className={`w-2.5 h-2.5 ${reintentandoSync ? 'animate-spin' : ''}`} />
+                <span>Reintentar</span>
+              </button>
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
+              <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+              <span>Sincronizado</span>
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          {puedeEditarMovilidad && (
-            <button
-              type="button"
-              onClick={onAbrirNuevoEscenario}
-              disabled={Boolean(operacionEnCurso)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition-colors disabled:opacity-50"
-            >
-              <Plus className="w-3.5 h-3.5 text-indigo-600" />
-              <span>Nuevo Escenario</span>
-            </button>
-          )}
-
-          {puedeEditarMovilidad && escenarioActivo && (
-            <button
-              type="button"
-              onClick={onAbrirClonarEscenario}
-              disabled={Boolean(operacionEnCurso)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition-colors disabled:opacity-50"
-            >
-              <Copy className="w-3.5 h-3.5 text-slate-600" />
-              <span>Clonar</span>
-            </button>
-          )}
-
-          {puedeEditarMovilidad && (
-            <button
-              type="button"
-              onClick={onAbrirEscaneoNn}
-              disabled={Boolean(operacionEnCurso)}
-              className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold transition-colors disabled:opacity-50"
-            >
-              <ScanSearch className="w-3.5 h-3.5 text-amber-600" />
-              <span>Escanear y Sanear NN</span>
-            </button>
-          )}
-
-          {puedeConsolidar && (
+        {/* Acción Primaria Única + Menú "Más acciones" */}
+        <div className="flex items-center gap-2 shrink-0">
+          {puedeConsolidar && !gate5Abierta ? (
             <button
               type="button"
               onClick={onAbrirConsolidar}
               disabled={consolidacionDeshabilitada}
               title={tooltipConsolidacion}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-sm transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
             >
               <FileCheck2 className="w-3.5 h-3.5" />
-              <span>Consolidar Escenario (RPC)</span>
+              <span>Aplicar en Nómina</span>
             </button>
-          )}
-        </div>
-      </div>
-
-      {/* ══ 5 Compuertas Stage-Gates UATP ↔ GDP ══ */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-2.5 pt-2 border-t border-slate-200/80">
-        {/* Compuerta 1: Cierre & Saneamiento NN */}
-        <div
-          className={`p-3 rounded-xl border space-y-2 transition-colors ${
-            gate1Abierta
-              ? 'bg-emerald-50/60 border-emerald-300'
-              : 'bg-amber-50/60 border-amber-300'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-800">
-              Compuerta 1 · Cierre &amp; NN
-            </span>
-            {gate1Abierta ? (
-              <Unlock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-            ) : (
-              <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-            )}
-          </div>
-          <div className="space-y-1 text-[11px] tabular-nums">
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-slate-600">Pausa UATP:</span>
-              <span
-                className={`px-1.5 py-0.5 rounded font-black text-[10px] ${
-                  pausaRevision?.activa
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-rose-100 text-rose-800'
-                }`}
-              >
-                {pausaRevision?.activa ? 'Activa' : 'Inactiva'}
-              </span>
-            </div>
-            <div className="flex items-center justify-between gap-1">
-              <span className="text-slate-600">Pendientes NN:</span>
-              <span
-                className={`font-black ${
-                  previewNnPendientes === 0 ? 'text-emerald-800' : 'text-amber-900'
-                }`}
-              >
-                {previewNnPendientes}
-              </span>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-1 pt-1">
-            {!pausaRevision?.activa && puedeConsolidar && (
-              <button
-                type="button"
-                onClick={onActivarPausaRevision}
-                disabled={Boolean(operacionEnCurso)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[10px] font-bold disabled:opacity-50"
-                title="Pausar acceso temporal de directores y jefes UTP durante revisión interna"
-              >
-                <PauseCircle className="w-3 h-3" />
-                <span>Activar Pausa</span>
-              </button>
-            )}
-            {puedeEditarMovilidad && (
-              <button
-                type="button"
-                onClick={onAbrirEscaneoNn}
-                disabled={Boolean(operacionEnCurso)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-300 text-[10px] font-bold disabled:opacity-50"
-              >
-                <ScanSearch className="w-3 h-3" />
-                <span>Sanear NN</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Compuerta 2: Certeza de Egresos GDP */}
-        <div
-          onClick={() => onSelectSubTabCola('egresos_gdp')}
-          role="button"
-          tabIndex={0}
-          onKeyDown={e => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onSelectSubTabCola('egresos_gdp');
-            }
-          }}
-          className={`p-3 rounded-xl border space-y-2 cursor-pointer transition-colors ${
-            gate2Abierta
-              ? 'bg-emerald-50/60 border-emerald-300 hover:border-emerald-400'
-              : 'bg-rose-50/50 border-rose-300 hover:border-rose-400'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-800">
-              Compuerta 2 · Egresos GDP
-            </span>
-            {gate2Abierta ? (
-              <Unlock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-            ) : (
-              <Lock className="w-3.5 h-3.5 text-rose-700 shrink-0" />
-            )}
-          </div>
-          <div className="space-y-1 text-[11px] tabular-nums">
-            <div className="text-slate-700 font-semibold">
-              <strong className="text-emerald-800">{kpis.egresosConfirmados}</strong> conf. ·{' '}
-              <strong className="text-amber-800">{kpis.egresosEnTramite}</strong> en trámite
-            </div>
-            {kpis.egresosArt19SinReposicionFirme > 0 && (
-              <div className="text-[10px] font-bold text-rose-800">
-                {kpis.egresosArt19SinReposicionFirme} Art. 19 S sin CPEIP firme
-              </div>
-            )}
-            <div className="pt-1 border-t border-slate-200/70 text-[10px] font-bold text-slate-700">
-              <div>Techo vs Piso (1° mar):</div>
-              <div className="text-indigo-900">
-                {proyeccionTechoPiso
-                  ? `${proyeccionTechoPiso.horasTechoAntes1Marzo}h Techo / ${proyeccionTechoPiso.horasPisoSiEgresanCondicionales}h Piso`
-                  : 'Calculando proyección...'}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Compuerta 3: Priorización de Cola */}
-        <div
-          className={`p-3 rounded-xl border space-y-2 transition-colors ${
-            gate3Abierta
-              ? 'bg-emerald-50/60 border-emerald-300'
-              : 'bg-indigo-50/50 border-indigo-200'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-800">
-              Compuerta 3 · Cola Prioritaria
-            </span>
-            {gate3Abierta ? (
-              <Unlock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-            ) : (
-              <Lock className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-1 text-[10px] font-bold tabular-nums">
+          ) : (esConsolidado || esResolucionEmitida) && (puedeConsolidar || puedeValidarGdp) ? (
             <button
               type="button"
-              onClick={() => onSelectSubTabCola('no_continuidad')}
-              className="px-1.5 py-1 rounded bg-white/90 hover:bg-rose-50 border border-slate-200 text-left text-slate-800"
+              onClick={onAbrirResolucionExenta}
+              disabled={Boolean(operacionEnCurso)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-cyan-600 hover:bg-cyan-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors disabled:opacity-45"
             >
-              NC Tit.: <span className="text-rose-700">{kpis.ncTitularesColaCount}</span>
+              <Award className="w-3.5 h-3.5" />
+              <span>{esResolucionEmitida ? 'Ver / Editar Resolución' : 'Registrar Resolución'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => onSelectSubTabCola('asistentes_indefinidos')}
-              className="px-1.5 py-1 rounded bg-white/90 hover:bg-teal-50 border border-slate-200 text-left text-slate-800"
-            >
-              AA.EE.: <span className="text-teal-700">{kpis.asistentesIndefinidosCount}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectSubTabCola('traslados')}
-              className="px-1.5 py-1 rounded bg-white/90 hover:bg-indigo-50 border border-slate-200 text-left text-slate-800"
-            >
-              Trasl.: <span className="text-indigo-700">{kpis.trasladosCount}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onSelectSubTabCola('remanentes')}
-              className="px-1.5 py-1 rounded bg-white/90 hover:bg-amber-50 border border-slate-200 text-left text-slate-800"
-            >
-              Rem.: <span className="text-amber-800">{kpis.remanentesCount}</span>
-            </button>
-          </div>
-        </div>
+          ) : null}
 
-        {/* Compuerta 4: Simulación & Consenso */}
-        <div
-          className={`p-3 rounded-xl border space-y-2 transition-colors ${
-            gate4Abierta
-              ? 'bg-emerald-50/60 border-emerald-300'
-              : 'bg-amber-50/50 border-amber-300'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-800">
-              Compuerta 4 · Simulación
-            </span>
-            {gate4Abierta ? (
-              <Unlock className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-            ) : (
-              <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-            )}
-          </div>
-          <div className="space-y-1 text-[10px] tabular-nums">
-            <div className="flex items-center justify-between gap-1 font-bold text-slate-800">
-              <span className="truncate">
-                {escenarioActivo ? escenarioActivo.nombre : 'Sin escenario'}
-              </span>
-              {escenarioActivo && (
-                <span className="px-1.5 py-0.2 rounded bg-slate-900 text-white shrink-0">
-                  v{escenarioActivo.version ?? 1}
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1 font-bold">
-              <span
-                className={`px-1.5 py-0.5 rounded ${
-                  metricasEscenario.propuestasBloqueadas > 0
-                    ? 'bg-rose-100 text-rose-800'
-                    : 'bg-white text-slate-700 border border-slate-200'
-                }`}
-              >
-                Bloq: {metricasEscenario.propuestasBloqueadas}
-              </span>
-              <span
-                className={`px-1.5 py-0.5 rounded ${
-                  metricasEscenario.rebotesPendientesCount > 0
-                    ? 'bg-amber-200 text-amber-950'
-                    : 'bg-white text-slate-700 border border-slate-200'
-                }`}
-              >
-                Rebotes Pend: {metricasEscenario.rebotesPendientesCount}
-              </span>
-              <span
-                className={`px-1.5 py-0.5 rounded ${
-                  metricasEscenario.trasladosSinFirmaCount > 0
-                    ? 'bg-amber-200 text-amber-950'
-                    : 'bg-white text-slate-700 border border-slate-200'
-                }`}
-              >
-                Sin Firma: {metricasEscenario.trasladosSinFirmaCount}
-              </span>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onAbrirCompararGemini}
-            disabled={escenariosCount < 2 || Boolean(operacionEnCurso)}
-            title={
-              escenariosCount < 2
-                ? 'Requiere al menos 2 escenarios para comparar con Gemini'
-                : 'Comparar dos escenarios What-If con asistente Gemini'
-            }
-            className="w-full inline-flex items-center justify-center gap-1 px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold disabled:opacity-45"
-          >
-            <Sparkles className="w-3 h-3" />
-            <span>Comparar Escenarios (Gemini)</span>
-          </button>
-        </div>
+          <div className="relative" ref={menuRef}>
+            <button
+              type="button"
+              onClick={() => setMenuAbierto(o => !o)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 rounded-xl text-xs font-bold transition-colors"
+              aria-expanded={menuAbierto}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+              <span>Más acciones</span>
+              <ChevronDown className={`w-3 h-3 transition-transform ${menuAbierto ? 'rotate-180' : ''}`} />
+            </button>
 
-        {/* Compuerta 5: Consolidación & Actos */}
-        <div
-          className={`p-3 rounded-xl border space-y-2 transition-colors ${
-            esResolucionEmitida
-              ? 'bg-cyan-50/70 border-cyan-400'
-              : esConsolidado
-              ? 'bg-emerald-50/70 border-emerald-300'
-              : 'bg-slate-50 border-slate-300'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-black uppercase tracking-wider text-slate-800">
-              Compuerta 5 · Actos GDP
-            </span>
-            {gate5Abierta ? (
-              <Unlock className="w-3.5 h-3.5 text-cyan-700 shrink-0" />
-            ) : (
-              <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            )}
-          </div>
-          <div className="text-[10px] font-bold">
-            {esResolucionEmitida ? (
-              <span className="inline-block px-2 py-0.5 rounded bg-cyan-600 text-white">
-                RESOLUCION_EMITIDA · {escenarioActivo?.numeroResolucion || 'S/N'}
-              </span>
-            ) : esConsolidado ? (
-              <span className="inline-block px-2 py-0.5 rounded bg-emerald-600 text-white">
-                CONSOLIDADO (Pend. Res. Exenta)
-              </span>
-            ) : (
-              <span className="text-slate-500">Pendiente consolidación RPC</span>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-1">
-            {puedeConsolidar && !gate5Abierta && (
-              <button
-                type="button"
-                onClick={onAbrirConsolidar}
-                disabled={consolidacionDeshabilitada}
-                title={tooltipConsolidacion}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold disabled:opacity-45"
-              >
-                <FileCheck2 className="w-3 h-3" />
-                <span>Consolidar (RPC)</span>
-              </button>
-            )}
-            {(esConsolidado || esResolucionEmitida) &&
-              (puedeConsolidar || puedeValidarGdp) && (
+            {menuAbierto && (
+              <div className="absolute right-0 mt-1.5 w-64 rounded-2xl bg-white border border-slate-200 shadow-xl py-1.5 z-40 text-xs">
+                <div className="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  Escenarios y Preparación
+                </div>
+                {puedeEditarMovilidad && (
+                  <button
+                    type="button"
+                    disabled={Boolean(operacionEnCurso)}
+                    onClick={() => ejecutarAccionMenu(onAbrirNuevoEscenario)}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-800 font-semibold disabled:opacity-45"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>Nuevo Escenario</span>
+                  </button>
+                )}
+                {puedeEditarMovilidad && escenarioActivo && (
+                  <button
+                    type="button"
+                    disabled={Boolean(operacionEnCurso)}
+                    onClick={() => ejecutarAccionMenu(onAbrirClonarEscenario)}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-800 font-semibold disabled:opacity-45"
+                  >
+                    <Copy className="w-3.5 h-3.5 text-slate-600" />
+                    <span>Clonar Escenario Activo</span>
+                  </button>
+                )}
+                {puedeEditarMovilidad && (
+                  <button
+                    type="button"
+                    disabled={Boolean(operacionEnCurso)}
+                    onClick={() => ejecutarAccionMenu(onAbrirEscaneoNn)}
+                    className="w-full px-3 py-1.5 text-left flex items-center justify-between gap-2 hover:bg-amber-50 text-slate-800 font-semibold disabled:opacity-45"
+                  >
+                    <span className="flex items-center gap-2">
+                      <ScanSearch className="w-3.5 h-3.5 text-amber-600" />
+                      <span>Sanear Vacantes NN</span>
+                    </span>
+                    {previewNnPendientes > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-amber-100 text-amber-900 tabular-nums">
+                        {previewNnPendientes}
+                      </span>
+                    )}
+                  </button>
+                )}
+                {!pausaRevision?.activa && puedeConsolidar && (
+                  <button
+                    type="button"
+                    disabled={Boolean(operacionEnCurso)}
+                    onClick={() => ejecutarAccionMenu(onActivarPausaRevision)}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-800 font-semibold disabled:opacity-45"
+                  >
+                    <PauseCircle className="w-3.5 h-3.5 text-slate-700" />
+                    <span>Activar Pausa UATP</span>
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={onAbrirResolucionExenta}
-                  disabled={Boolean(operacionEnCurso)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-700 text-white text-[10px] font-bold disabled:opacity-45"
+                  disabled={escenariosCount < 2 || Boolean(operacionEnCurso)}
+                  onClick={() => ejecutarAccionMenu(onAbrirCompararGemini)}
+                  className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-indigo-50 text-slate-800 font-semibold disabled:opacity-40"
                 >
-                  <Award className="w-3 h-3" />
-                  <span>Registrar Resolución Exenta</span>
+                  <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>Comparar Escenarios (IA)</span>
                 </button>
-              )}
-            {escenarioActivo && metricasEscenario.totalPropuestas > 0 && (
-              <button
-                type="button"
-                onClick={onExportarNominaActosGdp}
-                disabled={Boolean(operacionEnCurso)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-[10px] font-bold disabled:opacity-45"
-              >
-                <FileSpreadsheet className="w-3 h-3 text-emerald-700" />
-                <span>Exportar Nómina Actos GDP (.xlsx)</span>
-              </button>
-            )}
-            {puedeConsolidar && esConsolidado && onAbrirRevertirConsolidacion && (
-              <button
-                type="button"
-                onClick={onAbrirRevertirConsolidacion}
-                disabled={Boolean(operacionEnCurso)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-bold disabled:opacity-45"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Revertir Consolidación</span>
-              </button>
-            )}
-            {escenarioActivo && onImprimirActaMesa && (
-              <button
-                type="button"
-                onClick={onImprimirActaMesa}
-                disabled={Boolean(operacionEnCurso)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-[10px] font-bold disabled:opacity-45"
-              >
-                <Printer className="w-3 h-3 text-indigo-700" />
-                <span>Imprimir Acta</span>
-              </button>
-            )}
-            {escenarioActivo && onDescargarActaWord && (
-              <button
-                type="button"
-                onClick={onDescargarActaWord}
-                disabled={Boolean(operacionEnCurso)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-[10px] font-bold disabled:opacity-45"
-              >
-                <FileText className="w-3 h-3 text-blue-700" />
-                <span>Acta Word (.doc)</span>
-              </button>
-            )}
-            {escenarioActivo && onExportarVacantesConcurso && (
-              <button
-                type="button"
-                onClick={onExportarVacantesConcurso}
-                disabled={Boolean(operacionEnCurso)}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-[10px] font-bold disabled:opacity-45"
-              >
-                <FileSpreadsheet className="w-3 h-3 text-amber-700" />
-                <span>Vacantes Concurso (.xlsx)</span>
-              </button>
+
+                <div className="my-1 border-t border-slate-100" />
+                <div className="px-3 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
+                  Documentos y Actas
+                </div>
+                {escenarioActivo && metricasEscenario.totalPropuestas > 0 && (
+                  <button
+                    type="button"
+                    disabled={Boolean(operacionEnCurso)}
+                    onClick={() => ejecutarAccionMenu(onExportarNominaActosGdp)}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-emerald-50 text-slate-800 font-semibold disabled:opacity-45"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
+                    <span>Exportar Nómina Actos GDP (.xlsx)</span>
+                  </button>
+                )}
+                {escenarioActivo && onImprimirActaMesa && (
+                  <button
+                    type="button"
+                    disabled={Boolean(operacionEnCurso)}
+                    onClick={() => ejecutarAccionMenu(onImprimirActaMesa)}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-800 font-semibold disabled:opacity-45"
+                  >
+                    <Printer className="w-3.5 h-3.5 text-indigo-700" />
+                    <span>Imprimir Acta de Mesa</span>
+                  </button>
+                )}
+                {escenarioActivo && onDescargarActaWord && (
+                  <button
+                    type="button"
+                    disabled={Boolean(operacionEnCurso)}
+                    onClick={() => ejecutarAccionMenu(onDescargarActaWord)}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-800 font-semibold disabled:opacity-45"
+                  >
+                    <FileText className="w-3.5 h-3.5 text-blue-700" />
+                    <span>Descargar Acta Word (.doc)</span>
+                  </button>
+                )}
+                {escenarioActivo && onExportarVacantesConcurso && (
+                  <button
+                    type="button"
+                    disabled={Boolean(operacionEnCurso)}
+                    onClick={() => ejecutarAccionMenu(onExportarVacantesConcurso)}
+                    className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-slate-50 text-slate-800 font-semibold disabled:opacity-45"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-amber-700" />
+                    <span>Vacantes Concurso (.xlsx)</span>
+                  </button>
+                )}
+
+                {puedeConsolidar && esConsolidado && onAbrirRevertirConsolidacion && (
+                  <>
+                    <div className="my-1 border-t border-slate-100" />
+                    <button
+                      type="button"
+                      disabled={Boolean(operacionEnCurso)}
+                      onClick={() => ejecutarAccionMenu(onAbrirRevertirConsolidacion)}
+                      className="w-full px-3 py-1.5 text-left flex items-center gap-2 hover:bg-rose-50 text-rose-800 font-bold disabled:opacity-45"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
+                      <span>Revertir Consolidación</span>
+                    </button>
+                  </>
+                )}
+              </div>
             )}
           </div>
         </div>
       </div>
 
-      {/* Franja Andon de Calendario e Hitos */}
-      {hitoUrgente && (
-        <div
-          className={`px-3 py-2 rounded-xl border text-[11px] flex flex-wrap items-center justify-between gap-2 tabular-nums ${
-            hitosAtrasados.length > 0
-              ? 'bg-rose-50 border-rose-300 text-rose-950'
-              : 'bg-amber-50 border-amber-300 text-amber-950'
-          }`}
-        >
-          <div className="flex items-center gap-2 font-bold">
-            <AlertTriangle
-              className={`w-3.5 h-3.5 shrink-0 ${
-                hitosAtrasados.length > 0 ? 'text-rose-600' : 'text-amber-600'
+      {/* ══ Fila 2: Stepper Horizontal Compacto de 5 Compuertas ══ */}
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 pt-2 border-t border-slate-200/80">
+        {pasos.map(p => {
+          const dotClass =
+            p.estado === 'ok'
+              ? 'bg-emerald-500'
+              : p.estado === 'alerta'
+              ? 'bg-amber-500'
+              : 'bg-slate-300';
+          const activo = pasoDetalle === p.num;
+          return (
+            <button
+              key={p.num}
+              type="button"
+              onClick={() => handleClickPaso(p.num)}
+              className={`px-2.5 py-1.5 rounded-xl border text-left transition-all flex items-center gap-2 min-w-0 ${
+                activo
+                  ? 'bg-indigo-50 border-indigo-400 ring-1 ring-indigo-200'
+                  : p.estado === 'ok'
+                  ? 'bg-emerald-50/50 border-emerald-200 hover:border-emerald-300'
+                  : p.estado === 'alerta'
+                  ? 'bg-amber-50/50 border-amber-200 hover:border-amber-300'
+                  : 'bg-slate-50 border-slate-200 hover:border-slate-300'
               }`}
-            />
-            <span>
-              Alerta Andon: {hitosAtrasados.length} hito(s) atrasado(s) · {hitosProximos.length} próximo(s) a vencer
-            </span>
+            >
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dotClass}`} />
+              <div className="min-w-0 flex-1">
+                <div className="text-[10px] font-black uppercase tracking-wide text-slate-800 truncate">
+                  {p.num}. {p.titulo}
+                </div>
+                <div className="text-[10px] font-semibold text-slate-600 tabular-nums truncate">
+                  {p.resumen}
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Micro-panel de detalle bajo demanda del paso seleccionado */}
+      {pasoDetalle !== null && (
+        <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-700 tabular-nums">
+            {pasoDetalle === 1 && (
+              <>
+                <span>
+                  Pausa UATP: <strong>{pausaRevision?.activa ? 'Activa' : 'Inactiva'}</strong>
+                </span>
+                <span>
+                  Vacantes NN pendientes de saneamiento: <strong>{previewNnPendientes}</strong>
+                </span>
+                <span>
+                  Vacantes NN activas: <strong>{kpis.vacantesActivas}</strong> ({kpis.vacantesCondicionales} condicionales)
+                </span>
+              </>
+            )}
+            {pasoDetalle === 2 && (
+              <>
+                <span>
+                  Egresos: <strong>{kpis.egresosConfirmados}</strong> confirmados ·{' '}
+                  <strong>{kpis.egresosEnTramite}</strong> en trámite
+                </span>
+                {kpis.egresosArt19SinReposicionFirme > 0 && (
+                  <span className="text-rose-800 font-bold">
+                    {kpis.egresosArt19SinReposicionFirme} Art. 19 S sin CPEIP firme
+                  </span>
+                )}
+                {proyeccionTechoPiso && (
+                  <span>
+                    Techo/Piso 1° mar: <strong>{proyeccionTechoPiso.horasTechoAntes1Marzo}h</strong> /{' '}
+                    <strong>{proyeccionTechoPiso.horasPisoSiEgresanCondicionales}h</strong>
+                  </span>
+                )}
+              </>
+            )}
+            {pasoDetalle === 3 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button type="button" onClick={() => onSelectSubTabCola('no_continuidad')} className="px-2 py-0.5 rounded bg-white border border-rose-200 text-rose-800 font-bold hover:bg-rose-50">
+                  Sin Continuidad: {kpis.ncTitularesColaCount} (+{kpis.ncTitularesPendientesCount} pend.)
+                </button>
+                <button type="button" onClick={() => onSelectSubTabCola('asistentes_indefinidos')} className="px-2 py-0.5 rounded bg-white border border-teal-200 text-teal-800 font-bold hover:bg-teal-50">
+                  AA.EE.: {kpis.asistentesIndefinidosCount}
+                </button>
+                <button type="button" onClick={() => onSelectSubTabCola('traslados')} className="px-2 py-0.5 rounded bg-white border border-indigo-200 text-indigo-800 font-bold hover:bg-indigo-50">
+                  Traslados: {kpis.trasladosCount}
+                </button>
+                <button type="button" onClick={() => onSelectSubTabCola('remanentes')} className="px-2 py-0.5 rounded bg-white border border-amber-200 text-amber-900 font-bold hover:bg-amber-50">
+                  Remanentes: {kpis.remanentesCount}
+                </button>
+              </div>
+            )}
+            {pasoDetalle === 4 && (
+              <>
+                <span>
+                  Propuestas válidas: <strong className="text-emerald-800">{metricasEscenario.propuestasValidas}</strong>
+                </span>
+                <span>
+                  Bloqueadas: <strong className="text-rose-800">{metricasEscenario.propuestasBloqueadas}</strong>
+                </span>
+                <span>
+                  Vacantes de salida pendientes: <strong className="text-amber-900">{metricasEscenario.rebotesPendientesCount}</strong>
+                </span>
+                <span>
+                  Traslados sin firma: <strong className="text-amber-900">{metricasEscenario.trasladosSinFirmaCount}</strong>
+                </span>
+              </>
+            )}
+            {pasoDetalle === 5 && (
+              <>
+                <span>
+                  Estado: <strong>{esResolucionEmitida ? 'Resolución Emitida' : esConsolidado ? 'Aplicado en nómina' : 'Aún en borrador'}</strong>
+                </span>
+                {escenarioActivo?.numeroResolucion && (
+                  <span>N° Res. Ex.: <strong>{escenarioActivo.numeroResolucion}</strong></span>
+                )}
+              </>
+            )}
           </div>
-          <div className="text-[11px] font-semibold">
-            Más urgente: <strong>Compuerta {hitoUrgente.compuerta} ({hitoUrgente.titulo})</strong> — fecha límite{' '}
-            <span className="font-mono font-bold">{hitoUrgente.fechaLimiteIso}</span>
+          <div className="flex items-center gap-1.5">
+            {pasoDetalle === 1 && !pausaRevision?.activa && puedeConsolidar && (
+              <button type="button" onClick={onActivarPausaRevision} disabled={Boolean(operacionEnCurso)} className="px-2 py-0.5 rounded-lg bg-slate-900 text-white font-bold text-[10px] disabled:opacity-50">
+                Activar Pausa
+              </button>
+            )}
+            {pasoDetalle === 1 && puedeEditarMovilidad && (
+              <button type="button" onClick={onAbrirEscaneoNn} disabled={Boolean(operacionEnCurso)} className="px-2 py-0.5 rounded-lg bg-amber-600 text-white font-bold text-[10px] disabled:opacity-50">
+                Sanear NN
+              </button>
+            )}
+            <button type="button" onClick={() => setPasoDetalle(null)} className="p-0.5 text-slate-400 hover:text-slate-700" aria-label="Cerrar detalle">
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       )}
 
-      {/* KPIs Ejecutivos en tabular-nums */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-slate-200/80">
-        <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-amber-800">
-            Vacantes NN Activas
-          </div>
-          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-            <span className="text-2xl font-black text-amber-900">
-              {kpis.vacantesActivas}
-            </span>
-            <span className="text-[11px] font-semibold text-amber-700">
-              ({kpis.vacantesCondicionales} condicionales)
-            </span>
-          </div>
-        </div>
-
-        <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-rose-800">
-            Egresos Proyectados GDP
-          </div>
-          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-            <span className="text-2xl font-black text-rose-900">
-              {kpis.egresosTotales}
-            </span>
-            <span className="text-[11px] font-semibold text-rose-700">
-              {kpis.egresosConfirmados} confirmados · {kpis.egresosEnTramite} en trámite
-            </span>
-          </div>
-        </div>
-
-        <div className="p-3 rounded-xl bg-indigo-50/70 border border-indigo-200">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-800">
-            Solicitudes en Cola
-          </div>
-          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-            <span className="text-2xl font-black text-indigo-900">
-              {kpis.solicitudesActivas}
-            </span>
-            <span className="text-[11px] font-semibold text-indigo-700">
-              de {kpis.totalSolicitudes} totales · {kpis.remanentesCount} remanentes
-            </span>
-          </div>
-        </div>
-
-        <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-600 truncate">
-            Escenario: {escenarioActivo ? escenarioActivo.nombre : 'Sin escenario'}
-          </div>
-          <div className="mt-1 flex items-center gap-2 text-[11px] font-bold tabular-nums flex-wrap">
-            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800">
-              Válidas: {metricasEscenario.propuestasValidas}
-            </span>
-            <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800">
-              Bloq.: {metricasEscenario.propuestasBloqueadas}
-            </span>
-            <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800">
-              Rebotes: {metricasEscenario.rebotesGenerados}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Selector de Modo del Módulo */}
-      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/80">
-        <button
-          type="button"
-          onClick={() => onCambiarVistaInterna('la_mesa')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-            vistaInternaMesa === 'la_mesa'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100'
+      {/* Franja Andon de Calendario (compacta, 1 línea) */}
+      {hitoUrgente && (
+        <div
+          className={`px-2.5 py-1.5 rounded-lg border text-[11px] flex flex-wrap items-center justify-between gap-2 tabular-nums ${
+            hitosAtrasados.length > 0
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
           }`}
         >
-          <Sparkles className="w-3.5 h-3.5" />
-          <span>La Mesa (Vista Guiada)</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onCambiarVistaInterna('tablero')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-            vistaInternaMesa === 'tablero'
-              ? 'bg-slate-900 text-white shadow-xs'
-              : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-          }`}
-        >
-          <Layers className="w-3.5 h-3.5" />
-          <span>Tablero de Calce Territorial (3 Columnas)</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onCambiarVistaInterna('analisis_no_continuidad')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-            vistaInternaMesa === 'analisis_no_continuidad'
-              ? 'bg-rose-700 text-white shadow-xs'
-              : 'bg-rose-50 text-rose-800 border border-rose-200 hover:bg-rose-100'
-          }`}
-        >
-          <FileSpreadsheet className="w-3.5 h-3.5" />
-          <span>
-            Análisis &amp; Exportación No Continuidad (Docentes y AA.EE.)
+          <span className="inline-flex items-center gap-1.5 font-bold">
+            <AlertTriangle className={`w-3.5 h-3.5 shrink-0 ${hitosAtrasados.length > 0 ? 'text-rose-600' : 'text-amber-600'}`} />
+            <span>
+              Calendario: {hitosAtrasados.length} atrasado(s) · {hitosProximos.length} próximo(s)
+            </span>
           </span>
-          <span
-            className={`px-1.5 py-0.2 rounded-full text-[10px] font-black tabular-nums ${
-              vistaInternaMesa === 'analisis_no_continuidad'
-                ? 'bg-white/20 text-white'
-                : 'bg-rose-200 text-rose-900'
+          <span className="font-medium">
+            Más urgente: <strong>{hitoUrgente.titulo}</strong> (límite{' '}
+            <span className="font-mono font-bold">{hitoUrgente.fechaLimiteIso}</span>)
+          </span>
+        </div>
+      )}
+
+      {/* ══ Fila 3: Navegación de Vistas + Alerta Andon Intra-Escuela ══ */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onCambiarVistaInterna('la_mesa')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
+              vistaInternaMesa === 'la_mesa'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
             }`}
           >
-            {casosNoContinuidadCount}
-          </span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onCambiarVistaInterna('registro_movimientos')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-            vistaInternaMesa === 'registro_movimientos'
-              ? 'bg-teal-700 text-white shadow-xs'
-              : 'bg-teal-50 text-teal-900 border border-teal-200 hover:bg-teal-100'
-          }`}
-        >
-          <History className="w-3.5 h-3.5" />
-          <span>Registro de Movimientos</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onCambiarVistaInterna('solicitudes_nomina')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-            vistaInternaMesa === 'solicitudes_nomina'
-              ? 'bg-purple-800 text-white shadow-xs'
-              : 'bg-purple-50 text-purple-900 border border-purple-200 hover:bg-purple-100'
-          }`}
-        >
-          <Scale className="w-3.5 h-3.5" />
-          <span>Solicitudes Nómina (Horas · Art. 69 · Dto. 352)</span>
-        </button>
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Vista Guiada</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onCambiarVistaInterna('tablero')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
+              vistaInternaMesa === 'tablero'
+                ? 'bg-slate-900 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Tablero de Calce</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onCambiarVistaInterna('analisis_no_continuidad')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
+              vistaInternaMesa === 'analisis_no_continuidad'
+                ? 'bg-rose-700 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-rose-50 hover:text-rose-800'
+            }`}
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>No Continuidad</span>
+            <span
+              className={`px-1.5 py-0.2 rounded-full text-[10px] font-black tabular-nums ${
+                vistaInternaMesa === 'analisis_no_continuidad'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-rose-100 text-rose-800'
+              }`}
+            >
+              {casosNoContinuidadCount}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onCambiarVistaInterna('registro_movimientos')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
+              vistaInternaMesa === 'registro_movimientos'
+                ? 'bg-teal-700 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-teal-50 hover:text-teal-900'
+            }`}
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>Movimientos</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onCambiarVistaInterna('solicitudes_nomina')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
+              vistaInternaMesa === 'solicitudes_nomina'
+                ? 'bg-purple-800 text-white shadow-xs'
+                : 'bg-slate-100 text-slate-700 hover:bg-purple-50 hover:text-purple-900'
+            }`}
+          >
+            <Scale className="w-3.5 h-3.5" />
+            <span>Solicitudes Nómina</span>
+          </button>
+        </div>
+
+        {contradiccionesIntraEscuelaCount > 0 && onAbrirContradicciones && (
+          <button
+            type="button"
+            onClick={onAbrirContradicciones}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-[11px] font-black bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-400 shadow-xs transition-colors tabular-nums"
+            title="Escuelas que declararon una vacante/necesidad y al mismo tiempo dejaron sin continuidad o disponible a un funcionario del mismo perfil"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+            <span>{contradiccionesIntraEscuelaCount} alertas intra-escuela</span>
+          </button>
+        )}
       </div>
     </div>
   );

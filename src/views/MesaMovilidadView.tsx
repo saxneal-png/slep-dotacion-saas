@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { AlertTriangle, Award, CheckCircle2, FileCheck2, RotateCcw, ScanSearch, ShieldAlert, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, Award, CheckCircle2, Download, FileCheck2, RotateCcw, ScanSearch, ShieldAlert, Sparkles, X } from 'lucide-react';
 import { saveAs } from 'file-saver';
+import * as XLSX from 'xlsx';
 import {
   Establecimiento, Docente, AsignacionHoraria, AsistenteEducacion, CursoSae,
   EstamentoDocente,
@@ -43,8 +44,9 @@ import { evaluarEgresoProyectado, calcularPuntajePrioridadMovilidad } from '@sle
 import { esPropuestaNoContinuidad } from '../services/estadisticasHorasService';
 import {
   AsistenteNoContinuidadItem, CAUSALES_EGRESO_OPCIONES, ETIQUETAS_FLUJO, FLUJO_MOVILIDAD_SECUENCIA,
-  OrigenSeleccionado, PreviewNnItem, RemanenteItem, SubTabCol1, calcularAsignaturasPorCubrirPorVacante,
-  construirCasosNoContinuidad, cumpleFiltroEstamento, cumpleFiltroTipoEscuela, inferirFuenteAsistente, inferirFuenteDocente, inferirFuenteVacante
+  FiltroCalidadContractual, OrigenSeleccionado, PreEvaluacionCalceUI, PreviewNnItem, RemanenteItem, SubTabCol1, calcularAsignaturasPorCubrirPorVacante,
+  calcularDesgloseTitularContrata, construirCasosNoContinuidad, cumpleFiltroCalidadContractual, cumpleFiltroEstamento, cumpleFiltroTipoEscuela,
+  detectarContradiccionesIntraEscuela, esTitularOIndefinidoPrioritario, inferirFuenteAsistente, inferirFuenteDocente, inferirFuenteVacante, preEvaluarCalceRapido
 } from './movilidad/movilidadHelpers';
 import { StageGatesHeader } from './movilidad/StageGatesHeader';
 import { ColaMovilidadPanel } from './movilidad/ColaMovilidadPanel';
@@ -185,8 +187,28 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
   const [proyeccionTechoPiso, setProyeccionTechoPiso] = useState<ProyeccionTechoPisoHoras | null>(null);
   const [previewNnPendientes, setPreviewNnPendientes] = useState(0);
   const [pausaRevision, setPausaRevision] = useState<EstadoPausaRevision | null>(() => AuthService.getEstadoPausaRevision());
+  const storageKey = `slep_mesa_movilidad_ctx_${periodoActivo}`;
+  const leerContextoSesion = (): Partial<{
+    vistaInternaMesa: 'la_mesa' | 'tablero' | 'analisis_no_continuidad' | 'registro_movimientos' | 'solicitudes_nomina';
+    tabCol1: SubTabCol1;
+    escenarioActivoId: string;
+    filtroComunaCol1: string;
+    filtroEscuelaCol1: string;
+    filtroEstamentoCol1: string;
+    filtroCalidadCol1: FiltroCalidadContractual;
+  }> => {
+    try {
+      if (typeof window === 'undefined' || !window.sessionStorage) return {};
+      const raw = window.sessionStorage.getItem(storageKey);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  };
+  const ctxInicial = useMemo(() => leerContextoSesion(), [storageKey]);
+
   const [escenarios, setEscenarios] = useState<EscenarioCalce[]>([]);
-  const [escenarioActivoId, setEscenarioActivoId] = useState('');
+  const [escenarioActivoId, setEscenarioActivoId] = useState<string>(() => ctxInicial.escenarioActivoId || '');
   const [propuestas, setPropuestas] = useState<PropuestaCalce[]>([]);
   const [cargando, setCargando] = useState(true);
   const [operacionEnCurso, setOperacionEnCurso] = useState<string | null>(null);
@@ -200,18 +222,51 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
     void contarSyncPendientesMovilidad().then(setSyncPendientes).catch(() => {});
   }, []);
 
-  const [vistaInternaMesa, setVistaInternaMesa] = useState<'la_mesa' | 'tablero' | 'analisis_no_continuidad' | 'registro_movimientos' | 'solicitudes_nomina'>('tablero');
+  const [vistaInternaMesa, setVistaInternaMesa] = useState<'la_mesa' | 'tablero' | 'analisis_no_continuidad' | 'registro_movimientos' | 'solicitudes_nomina'>(
+    () => ctxInicial.vistaInternaMesa || 'tablero'
+  );
   const [tabCol1, setTabCol1] = useState<SubTabCol1>(() => (
-    flags.flag_no_continuidad_titulares ? 'no_continuidad' : flags.flag_traslados_voluntarios ? 'traslados' : flags.flag_egresos_contingencia ? 'egresos_gdp' : 'asistentes_indefinidos'
+    ctxInicial.tabCol1 || (flags.flag_no_continuidad_titulares ? 'no_continuidad' : flags.flag_traslados_voluntarios ? 'traslados' : flags.flag_egresos_contingencia ? 'egresos_gdp' : 'asistentes_indefinidos')
   ));
   const [origenSeleccionado, setOrigenSeleccionado] = useState<OrigenSeleccionado | null>(null);
   const [vacanteDestinoId, setVacanteDestinoId] = useState('');
   const [tipoCobertura, setTipoCobertura] = useState<'DEFINITIVA' | 'TRANSITORIA_CONDICIONAL'>('DEFINITIVA');
   const [esTrasladoCompleto, setEsTrasladoCompleto] = useState(true);
-  const [filtroEstamentoCol1, setFiltroEstamentoCol1] = useState('TODOS');
+  const [filtroEstamentoCol1, setFiltroEstamentoCol1] = useState(() => ctxInicial.filtroEstamentoCol1 || 'TODOS');
   const [filtroTipoEscuelaRemanente, setFiltroTipoEscuelaRemanente] = useState('TODOS');
-  const [filtroEscuelaCol1, setFiltroEscuelaCol1] = useState('TODAS');
-  const [filtroComunaCol1, setFiltroComunaCol1] = useState('TODAS');
+  const [filtroEscuelaCol1, setFiltroEscuelaCol1] = useState(() => ctxInicial.filtroEscuelaCol1 || 'TODAS');
+  const [filtroComunaCol1, setFiltroComunaCol1] = useState(() => ctxInicial.filtroComunaCol1 || 'TODAS');
+  const [filtroCalidadCol1, setFiltroCalidadCol1] = useState<FiltroCalidadContractual>(() => ctxInicial.filtroCalidadCol1 || 'TODAS');
+
+  useEffect(() => {
+    try {
+      if (typeof window === 'undefined' || !window.sessionStorage) return;
+      window.sessionStorage.setItem(
+        storageKey,
+        JSON.stringify({
+          vistaInternaMesa,
+          tabCol1,
+          escenarioActivoId,
+          filtroComunaCol1,
+          filtroEscuelaCol1,
+          filtroEstamentoCol1,
+          filtroCalidadCol1
+        })
+      );
+    } catch {
+      // Ignorar si sessionStorage no está disponible o lleno
+    }
+  }, [
+    storageKey,
+    vistaInternaMesa,
+    tabCol1,
+    escenarioActivoId,
+    filtroComunaCol1,
+    filtroEscuelaCol1,
+    filtroEstamentoCol1,
+    filtroCalidadCol1
+  ]);
+  const [modalContradiccionesOpen, setModalContradiccionesOpen] = useState(false);
   const [ncForm, setNcForm] = useState({ busqueda: '', sinMarcaGdp: false, docId: '', comunaDest: '', fundamento: '' });
   const [vacFiltros, setVacFiltros] = useState<{ tipo: 'TODAS' | TipoVacanteDocente; comuna: string; fuente: 'TODAS' | 'SUBVENCION_GENERAL' | 'SEP' | 'PIE'; q: string }>({
     tipo: 'TODAS', comuna: 'TODAS', fuente: 'TODAS', q: ''
@@ -319,6 +374,19 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
     if (escId) await recargarPropuestas(escId);
   }, [periodoActivo, rol, recargarPropuestas]);
 
+  const refrescarSoloSolicitudes = useCallback(async () => {
+    setSolicitudes(await listarSolicitudesMovilidad(periodoActivo, rol));
+  }, [periodoActivo, rol]);
+
+  const refrescarSoloEgresos = useCallback(async () => {
+    const [egs, techoPiso] = await Promise.all([
+      listarEgresosProyectados(periodoActivo, rol),
+      calcularProyeccionTechoPisoHoras(periodoActivo, rol)
+    ]);
+    setEgresos(egs);
+    setProyeccionTechoPiso(techoPiso);
+  }, [periodoActivo, rol]);
+
   const ejecutarOperacion = useCallback(async (label: string, fn: () => Promise<void>, ctxErr: string) => {
     setOperacionEnCurso(label);
     try { await fn(); }
@@ -341,18 +409,42 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
     const cumpleEscuela = (rbd?: string) =>
       (filtroEscuelaCol1 === 'TODAS' || String(rbd || '') === filtroEscuelaCol1) &&
       (filtroComunaCol1 === 'TODAS' || (colegiosByRbd.get(String(rbd || ''))?.comuna || '') === filtroComunaCol1);
+    const paramsCalidadDoc = (d?: Docente | null, cjFallback?: string, hTitFb?: number, hContFb?: number) => {
+      if (d) {
+        const desg = calcularDesgloseTitularContrata(d);
+        return { horasTitulares: desg.horasTitulares, horasContrata: desg.horasContrata, calidadJuridica: d.calidadJuridica };
+      }
+      return { horasTitulares: Number(hTitFb || 0), horasContrata: Number(hContFb || 0), calidadJuridica: cjFallback };
+    };
+    const cumpleCalidadSol = (s: SolicitudMovilidad) => {
+      if (s.estamentoPersonal === 'ASISTENTE') {
+        const hInd = Number(s.horasTitularesActuales || 0);
+        const hPf = s.horasContrataActuales ?? Math.max(0, Number(s.horasContratoActual || 0) - hInd);
+        return cumpleFiltroCalidadContractual({ horasTitulares: hInd, horasContrata: hPf }, filtroCalidadCol1);
+      }
+      const docRef = docentesById.get(s.docenteId);
+      const hTit = s.horasTitularesActuales;
+      const hCont = s.horasContrataActuales ?? Math.max(0, Number(s.horasContratoActual || 0) - Number(hTit || 0));
+      return cumpleFiltroCalidadContractual(paramsCalidadDoc(docRef, s.calidadJuridica, hTit, hCont), filtroCalidadCol1);
+    };
     return {
       titularesNcDisp: filtrarDocentesBusqueda(docentesNoVacantes.filter(d => !idsNc.has(d.id) && (esPropuestaNoContinuidad(d.propuestaGdp) || esPropuestaNoContinuidad(d.situacionFinalGdp) || (ncForm.sinMarcaGdp && d.calidadJuridica === 'TITULAR'))), ncForm.busqueda, colegiosByRbd),
       docPendCount: docPend.length,
-      docPendFiltrados: docPend.filter(d => cumpleFiltroEstamento(d.estamento, filtroEstamentoCol1) && cumpleEscuela(d.rbd)),
-      solNcFiltradas: solicitudes.filter(s => s.carril === 'NO_CONTINUIDAD_TITULAR' && cumpleFiltroEstamento(docentesById.get(s.docenteId)?.estamento, filtroEstamentoCol1) && cumpleEscuela(s.rbdOrigen)).sort(porPrioridad),
-      solTrasladosFiltradas: solicitudes.filter(s => s.carril === 'TRASLADO_VOLUNTARIO' && cumpleFiltroEstamento(docentesById.get(s.docenteId)?.estamento, filtroEstamentoCol1) && cumpleEscuela(s.rbdOrigen)).sort(porPrioridad),
-      solAsistentesFiltradas: solicitudes.filter(s => s.carril === 'NO_CONTINUIDAD_ASISTENTE_INDEFINIDO' && cumpleEscuela(s.rbdOrigen)).sort(porPrioridad),
-      asistentesPendientes: asistentesIndefRaw.filter(i => !idsAst.has(i.asistente.id) && cumpleEscuela(i.asistente.rbd)),
-      remanentesFiltrados: remanentes.filter(i => cumpleFiltroEstamento(i.docente.estamento, filtroEstamentoCol1) && cumpleEscuela(i.docente.rbd) && (filtroTipoEscuelaRemanente === 'TODOS' || cumpleFiltroTipoEscuela(i.establecimiento || colegiosByRbd.get(i.docente.rbd), filtroTipoEscuelaRemanente))),
-      egresosFiltrados: egresos.filter(eg => cumpleFiltroEstamento(docentesById.get(eg.docenteId)?.estamento, filtroEstamentoCol1) && cumpleEscuela(eg.rbd))
+      docPendFiltrados: docPend
+        .filter(d => cumpleFiltroEstamento(d.estamento, filtroEstamentoCol1) && cumpleEscuela(d.rbd) && cumpleFiltroCalidadContractual(paramsCalidadDoc(d), filtroCalidadCol1))
+        .sort((a, b) => esTitularOIndefinidoPrioritario(paramsCalidadDoc(a)) - esTitularOIndefinidoPrioritario(paramsCalidadDoc(b))),
+      solNcFiltradas: solicitudes.filter(s => s.carril === 'NO_CONTINUIDAD_TITULAR' && cumpleFiltroEstamento(docentesById.get(s.docenteId)?.estamento, filtroEstamentoCol1) && cumpleEscuela(s.rbdOrigen) && cumpleCalidadSol(s)).sort(porPrioridad),
+      solTrasladosFiltradas: solicitudes.filter(s => s.carril === 'TRASLADO_VOLUNTARIO' && cumpleFiltroEstamento(docentesById.get(s.docenteId)?.estamento, filtroEstamentoCol1) && cumpleEscuela(s.rbdOrigen) && cumpleCalidadSol(s)).sort(porPrioridad),
+      solAsistentesFiltradas: solicitudes.filter(s => s.carril === 'NO_CONTINUIDAD_ASISTENTE_INDEFINIDO' && cumpleEscuela(s.rbdOrigen) && cumpleCalidadSol(s)).sort(porPrioridad),
+      asistentesPendientes: asistentesIndefRaw
+        .filter(i => !idsAst.has(i.asistente.id) && cumpleEscuela(i.asistente.rbd) && cumpleFiltroCalidadContractual({ horasTitulares: i.horasIndefinidas, horasContrata: i.horasPlazoFijo, calidadJuridica: i.asistente.esReemplazo ? 'REEMPLAZANTE' : undefined }, filtroCalidadCol1))
+        .sort((a, b) => esTitularOIndefinidoPrioritario({ horasTitulares: a.horasIndefinidas, horasContrata: a.horasPlazoFijo }) - esTitularOIndefinidoPrioritario({ horasTitulares: b.horasIndefinidas, horasContrata: b.horasPlazoFijo })),
+      remanentesFiltrados: remanentes
+        .filter(i => cumpleFiltroEstamento(i.docente.estamento, filtroEstamentoCol1) && cumpleEscuela(i.docente.rbd) && cumpleFiltroCalidadContractual(paramsCalidadDoc(i.docente), filtroCalidadCol1) && (filtroTipoEscuelaRemanente === 'TODOS' || cumpleFiltroTipoEscuela(i.establecimiento || colegiosByRbd.get(i.docente.rbd), filtroTipoEscuelaRemanente)))
+        .sort((a, b) => esTitularOIndefinidoPrioritario(paramsCalidadDoc(a.docente)) - esTitularOIndefinidoPrioritario(paramsCalidadDoc(b.docente))),
+      egresosFiltrados: egresos.filter(eg => cumpleFiltroEstamento(docentesById.get(eg.docenteId)?.estamento, filtroEstamentoCol1) && cumpleEscuela(eg.rbd) && cumpleFiltroCalidadContractual(paramsCalidadDoc(docentesById.get(eg.docenteId), eg.calidadJuridica, eg.calidadJuridica === 'TITULAR' ? eg.horasLiberadas : 0, eg.calidadJuridica === 'TITULAR' ? 0 : eg.horasLiberadas), filtroCalidadCol1))
     };
-  }, [solicitudes, docentesNoVacantes, ncForm.sinMarcaGdp, ncForm.busqueda, colegiosByRbd, filtroEstamentoCol1, filtroEscuelaCol1, filtroComunaCol1, docentesById, asistentesIndefRaw, remanentes, filtroTipoEscuelaRemanente, egresos]);
+  }, [solicitudes, docentesNoVacantes, ncForm.sinMarcaGdp, ncForm.busqueda, colegiosByRbd, filtroEstamentoCol1, filtroEscuelaCol1, filtroComunaCol1, filtroCalidadCol1, docentesById, asistentesIndefRaw, remanentes, filtroTipoEscuelaRemanente, egresos]);
   const escuelasCol1 = useMemo(() => colegios.filter(c => filtroComunaCol1 === 'TODAS' || c.comuna === filtroComunaCol1).sort((a, b) => (a.nombre || '').localeCompare(b.nombre || '')), [colegios, filtroComunaCol1]);
   const cambiarComunaCol1 = (val: string) => {
     setFiltroComunaCol1(val);
@@ -382,6 +474,75 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
 
   const casosNoContinuidadConsolidados = useMemo(() => construirCasosNoContinuidad({ docentesNoVacantes, asistentesTerritorio, solicitudes, colegiosByRbd }), [docentesNoVacantes, asistentesTerritorio, solicitudes, colegiosByRbd]);
   const asignaturasPorCubrirPorVacante = useMemo(() => calcularAsignaturasPorCubrirPorVacante({ vacantesNn, asignacionesTerritorio, cursosTerritorio }), [vacantesNn, asignacionesTerritorio, cursosTerritorio]);
+
+  const propuestasPorDocenteId = useMemo(() => {
+    const map = new Map<string, PropuestaCalce[]>();
+    for (const p of propuestas) {
+      const prev = map.get(p.docenteOrigenId) || [];
+      prev.push(p);
+      map.set(p.docenteOrigenId, prev);
+    }
+    return map;
+  }, [propuestas]);
+
+  const propuestasPorVacanteId = useMemo(() => {
+    const map = new Map<string, PropuestaCalce>();
+    for (const p of propuestas) {
+      if (p.vacanteDestinoId) map.set(p.vacanteDestinoId, p);
+    }
+    return map;
+  }, [propuestas]);
+
+  const contradiccionesIntraEscuela = useMemo(
+    () =>
+      detectarContradiccionesIntraEscuela({
+        vacantesBolsaUnificada,
+        docentesNoVacantes,
+        asistentesTerritorio,
+        solicitudes,
+        remanentes,
+        asignacionesTerritorio,
+        colegiosByRbd,
+        asignaturasPorCubrirPorVacante,
+        periodoActivo
+      }),
+    [
+      vacantesBolsaUnificada,
+      docentesNoVacantes,
+      asistentesTerritorio,
+      solicitudes,
+      remanentes,
+      asignacionesTerritorio,
+      colegiosByRbd,
+      asignaturasPorCubrirPorVacante,
+      periodoActivo
+    ]
+  );
+
+  const handleExportarContradiccionesExcel = () => {
+    const filas = contradiccionesIntraEscuela.lista.map(c => ({
+      RBD: c.rbd,
+      Establecimiento: c.establecimientoNombre,
+      Comuna: c.comuna,
+      Tipo: c.tipoPersonal,
+      'Vacante / Necesidad Declarada': c.vacanteTitulo,
+      'Horas Vacante': c.vacanteHoras,
+      'Funcionario Sin Continuidad / Disp.': c.funcionarioNombre,
+      RUN: c.funcionarioRun,
+      'Calidad Contractual': c.funcionarioCalidad,
+      'Horas Funcionario': c.funcionarioHoras,
+      'Estado / Origen en Mesa': c.funcionarioEstadoOrigen,
+      'Motivo de Coincidencia': c.motivoCoincidencia
+    }));
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.json_to_sheet(filas);
+    XLSX.utils.book_append_sheet(wb, ws, 'Alertas_Intra_Escuela');
+    const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+    saveAs(
+      new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
+      `Alertas_Contradiccion_IntraEscuela_${periodoActivo}.xlsx`
+    );
+  };
 
   const metricasEscenario = useMemo(() => {
     const solMap = new Map(solicitudes.map(s => [s.id, s]));
@@ -414,6 +575,178 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
   }, [vacantesNn, egresos, solicitudes, remanentes.length, colas.docPendCount, colas.solAsistentesFiltradas.length, colas.asistentesPendientes.length]);
 
   const escenarioConsolidado = escenarioActivo?.estado === 'CONSOLIDADO' || escenarioActivo?.estado === 'RESOLUCION_EMITIDA';
+  const puedeCalzarRapido = Boolean(puedeEditarMovilidad && escenarioActivo && !escenarioConsolidado);
+
+  const preEvalPorVacanteId = useMemo(() => {
+    const map = new Map<string, PreEvaluacionCalceUI>();
+    if (!origenSeleccionado) return map;
+    const docOrig = docentesById.get(origenSeleccionado.docenteId) || null;
+    const esTraslado = !origenSeleccionado.carrilLabel.toLowerCase().includes('remanente');
+    for (const v of vacantesFiltradas) {
+      map.set(
+        v.id,
+        preEvaluarCalceRapido({
+          origen: origenSeleccionado,
+          vacante: v,
+          docenteOrigen: docOrig,
+          colegiosByRbd,
+          esTrasladoCompleto: esTraslado,
+          tipoCobertura: v.vacanteCondicional ? 'TRANSITORIA_CONDICIONAL' : 'DEFINITIVA',
+          propuestasEscenario: propuestas
+        })
+      );
+    }
+    return map;
+  }, [origenSeleccionado, vacantesFiltradas, docentesById, colegiosByRbd, propuestas]);
+
+  const preEvalPorFuncionarioId = useMemo(() => {
+    const map = new Map<string, PreEvaluacionCalceUI>();
+    if (!vacanteDestinoSeleccionada) return map;
+    const vac = vacanteDestinoSeleccionada;
+    const tipoCob = vac.vacanteCondicional ? 'TRANSITORIA_CONDICIONAL' : 'DEFINITIVA';
+    const evaluarYGuardar = (origen: OrigenSeleccionado, docRef?: Docente | null) => {
+      if (map.has(origen.docenteId)) return;
+      map.set(
+        origen.docenteId,
+        preEvaluarCalceRapido({
+          origen,
+          vacante: vac,
+          docenteOrigen: docRef || null,
+          colegiosByRbd,
+          esTrasladoCompleto: !origen.carrilLabel.toLowerCase().includes('remanente'),
+          tipoCobertura: tipoCob,
+          propuestasEscenario: propuestas
+        })
+      );
+    };
+
+    for (const s of colas.solNcFiltradas) {
+      const d = docentesById.get(s.docenteId);
+      const desg = d ? calcularDesgloseTitularContrata(d) : null;
+      evaluarYGuardar(
+        {
+          docenteId: s.docenteId,
+          solicitudMovilidadId: s.id,
+          nombreDocente: s.nombreDocente,
+          runDocente: s.runDocente,
+          rbdOrigen: s.rbdOrigen,
+          carrilLabel: 'No Continuidad Art. 42',
+          horas: s.horasDisponiblesMover,
+          calidadJuridica: s.calidadJuridica,
+          asignatura: s.asignaturaPrincipal,
+          aplicaArticulo69: s.aplicaArticulo69,
+          estamentoPersonal: 'DOCENTE',
+          horasTitulares: desg ? desg.horasTitulares : s.horasTitularesActuales,
+          horasContrata: desg ? desg.horasContrata : s.horasContrataActuales
+        },
+        d
+      );
+    }
+    for (const d of colas.docPendFiltrados) {
+      const desg = calcularDesgloseTitularContrata(d);
+      evaluarYGuardar(
+        {
+          docenteId: d.id,
+          nombreDocente: `${d.nombres} ${d.apellidos}`.trim(),
+          runDocente: d.run,
+          rbdOrigen: d.rbd,
+          carrilLabel: 'No Continuidad (Propuesta GDP)',
+          horas: d.horasContrato,
+          calidadJuridica: d.calidadJuridica,
+          asignatura: d.asignaturaPrincipal,
+          aplicaArticulo69: d.aplicaArticulo69,
+          estamentoPersonal: 'DOCENTE',
+          horasTitulares: desg.horasTitulares,
+          horasContrata: desg.horasContrata
+        },
+        d
+      );
+    }
+    for (const s of colas.solTrasladosFiltradas) {
+      const d = docentesById.get(s.docenteId);
+      evaluarYGuardar(
+        {
+          docenteId: s.docenteId,
+          solicitudMovilidadId: s.id,
+          nombreDocente: s.nombreDocente,
+          runDocente: s.runDocente,
+          rbdOrigen: s.rbdOrigen,
+          carrilLabel: 'Traslado Voluntario',
+          horas: s.horasDisponiblesMover,
+          calidadJuridica: s.calidadJuridica,
+          asignatura: s.asignaturaPrincipal,
+          aplicaArticulo69: s.aplicaArticulo69,
+          estamentoPersonal: 'DOCENTE'
+        },
+        d
+      );
+    }
+    for (const item of colas.remanentesFiltrados) {
+      evaluarYGuardar(
+        {
+          docenteId: item.docente.id,
+          nombreDocente: `${item.docente.nombres} ${item.docente.apellidos}`.trim(),
+          runDocente: item.docente.run,
+          rbdOrigen: item.docente.rbd,
+          carrilLabel: 'Horas Remanentes',
+          horas: item.horasRemanentes,
+          calidadJuridica: item.docente.calidadJuridica,
+          asignatura: item.docente.asignaturaPrincipal,
+          aplicaArticulo69: item.docente.aplicaArticulo69,
+          estamentoPersonal: 'DOCENTE'
+        },
+        item.docente
+      );
+    }
+    for (const s of colas.solAsistentesFiltradas) {
+      evaluarYGuardar({
+        docenteId: s.docenteId,
+        solicitudMovilidadId: s.id,
+        nombreDocente: s.nombreDocente,
+        runDocente: s.runDocente,
+        rbdOrigen: s.rbdOrigen,
+        carrilLabel: `AA.EE. Indefinido (${s.categoriaAsistente || 'ADMINISTRATIVO'})`,
+        horas: s.horasDisponiblesMover,
+        calidadJuridica: 'INDEFINIDO',
+        asignatura: s.asignaturaPrincipal,
+        estamentoPersonal: 'ASISTENTE',
+        categoriaAsistente: s.categoriaAsistente || 'ADMINISTRATIVO',
+        horasTitulares: s.horasTitularesActuales,
+        horasContrata: s.horasContrataActuales
+      });
+    }
+    for (const item of colas.asistentesPendientes) {
+      const a = item.asistente;
+      evaluarYGuardar({
+        docenteId: a.id,
+        nombreDocente: `${a.nombres} ${a.apellidos}`.trim(),
+        runDocente: a.run,
+        rbdOrigen: a.rbd,
+        carrilLabel: `AA.EE. Indefinido (${a.estamento})`,
+        horas: a.horasContrato,
+        calidadJuridica: 'INDEFINIDO',
+        asignatura: a.cargoFuncion || a.estamento,
+        estamentoPersonal: 'ASISTENTE',
+        categoriaAsistente: a.estamento,
+        horasTitulares: item.horasIndefinidas,
+        horasContrata: item.horasPlazoFijo
+      });
+    }
+    return map;
+  }, [vacanteDestinoSeleccionada, colas, docentesById, colegiosByRbd, propuestas]);
+
+  const preEvaluacionManual = useMemo(() => {
+    if (!origenSeleccionado || !vacanteDestinoSeleccionada) return null;
+    return preEvaluarCalceRapido({
+      origen: origenSeleccionado,
+      vacante: vacanteDestinoSeleccionada,
+      docenteOrigen: docentesById.get(origenSeleccionado.docenteId) || null,
+      colegiosByRbd,
+      esTrasladoCompleto,
+      tipoCobertura,
+      propuestasEscenario: propuestas
+    });
+  }, [origenSeleccionado, vacanteDestinoSeleccionada, docentesById, colegiosByRbd, esTrasladoCompleto, tipoCobertura, propuestas]);
   const consolidacionDeshabilitada = !escenarioActivo || escenarioConsolidado || metricasEscenario.propuestasBloqueadas > 0 || metricasEscenario.rebotesPendientesCount > 0 || metricasEscenario.trasladosSinFirmaCount > 0 || propuestas.length === 0 || Boolean(operacionEnCurso);
   const tooltipConsolidacion = !escenarioActivo ? 'Selecciona o crea un escenario primero'
     : escenarioConsolidado ? `Este escenario ya se encuentra ${escenarioActivo.estado}`
@@ -500,7 +833,7 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
         puntajeSalud: 0, puntajeLeyKarin: 0, puntajeCuidadoDependientes: 0, puntajeDistanciaRural: 0, puntajeAntiguedad: 50, fundamento
       }, rol);
       if (limpiar) setNcForm(f => ({ ...f, docId: '', comunaDest: '', fundamento: '' }));
-      await recargarModuloMovilidad(); mostrarFeedback(`Formalizado ${doc.nombres} ${doc.apellidos} en cola Art. 42.`);
+      await refrescarSoloSolicitudes(); mostrarFeedback(`Formalizado ${doc.nombres} ${doc.apellidos} en cola Art. 42.`);
     }, 'Error guardando no continuidad');
 
   const handleCrearNoContinuidad = (e: React.FormEvent) => {
@@ -520,7 +853,7 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
       puntajeSalud: 0, puntajeLeyKarin: 0, puntajeCuidadoDependientes: 0, puntajeDistanciaRural: 0, puntajeAntiguedad: 50,
       fundamento: item.razonGdp || 'No Continuidad Asistente Indefinido (Ley 21.109)', creadoPor: actorNombre
     }, rol);
-    await recargarModuloMovilidad(); mostrarFeedback(`${a.nombres} ${a.apellidos} agregado a Cola AA.EE. Indefinidos (Ley 21.109).`);
+    await refrescarSoloSolicitudes(); mostrarFeedback(`${a.nombres} ${a.apellidos} agregado a Cola AA.EE. Indefinidos (Ley 21.109).`);
   }, 'Error agregando asistente a cola');
 
   const handleGuardarTraslado = (e: React.FormEvent) => {
@@ -535,7 +868,7 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
         puntajeSalud: trasladoModal.salud, puntajeLeyKarin: trasladoModal.leyKarin, puntajeCuidadoDependientes: trasladoModal.dependientes,
         puntajeDistanciaRural: trasladoModal.rural, puntajeAntiguedad: trasladoModal.antiguedad, fundamento: trasladoModal.fundamento.trim() || undefined
       }, rol);
-      setTrasladoModal(m => ({ ...m, open: false, docId: '', fundamento: '' })); await recargarModuloMovilidad();
+      setTrasladoModal(m => ({ ...m, open: false, docId: '', fundamento: '' })); await refrescarSoloSolicitudes();
       mostrarFeedback('Solicitud de traslado voluntario ingresada y ponderada.');
     }, 'Error guardando traslado');
   };
@@ -546,9 +879,21 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
     const sig = FLUJO_MOVILIDAD_SECUENCIA[idx + 1];
     if (sig === 'CONSOLIDADO' && !puedeConsolidar) { mostrarFeedback('Solo Subdirector UATP o Super Usuario puede pasar a CONSOLIDADO.', 'error'); return; }
     ejecutarOperacion('Actualizando estado de flujo...', async () => {
-      await avanzarEstadoFlujoMovilidad(sol.id, sig, rol); await recargarModuloMovilidad();
+      const actualizada = await avanzarEstadoFlujoMovilidad(sol.id, sig, rol);
+      setSolicitudes(prev => prev.map(s => (s.id === actualizada.id ? actualizada : s)));
       mostrarFeedback(`Estado de ${sol.nombreDocente} avanzado a ${ETIQUETAS_FLUJO[sig].label}.`);
     }, 'Error actualizando estado');
+  };
+
+  const handleRetrocederFlujo = (sol: SolicitudMovilidad) => {
+    const idx = FLUJO_MOVILIDAD_SECUENCIA.indexOf(sol.estadoFlujo);
+    if (idx <= 0 || idx > 3) return;
+    const ant = FLUJO_MOVILIDAD_SECUENCIA[idx - 1];
+    ejecutarOperacion('Retrocediendo etapa de flujo...', async () => {
+      const actualizada = await avanzarEstadoFlujoMovilidad(sol.id, ant, rol);
+      setSolicitudes(prev => prev.map(s => (s.id === actualizada.id ? actualizada : s)));
+      mostrarFeedback(`Estado de ${sol.nombreDocente} devuelto a ${ETIQUETAS_FLUJO[ant].label}.`);
+    }, 'Error retrocediendo estado');
   };
 
   const handleGuardarEgreso = (e: React.FormEvent) => {
@@ -567,7 +912,7 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
         fechaCese: egresoModal.fechaCese || undefined, numeroDecreto: egresoModal.decreto || undefined,
         impactoPresupuestario: modalDerivados.evalEgreso.impactoPresupuestarioSugerido, validadoPor: actorNombre, observaciones: egresoModal.obs.trim() || undefined
       }, rolParaGdp, modalDerivados.evalEgreso.liberaVacante ? egresoModal.generarVacante : false);
-      setEgresoModal(m => ({ ...m, open: false })); await recargarModuloMovilidad(); if (res.vacanteGenerada) await onDatosActualizados();
+      setEgresoModal(m => ({ ...m, open: false })); await refrescarSoloEgresos(); if (res.vacanteGenerada) await onDatosActualizados();
       mostrarFeedback(res.vacanteGenerada ? `Egreso guardado y vacante ${res.vacanteGenerada.vacanteCondicional ? 'condicional ' : ''}generada en bolsa NN.` : 'Egreso proyectado guardado.');
     }, 'Error guardando egreso');
   };
@@ -590,8 +935,70 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
         egresoOrigenId: vacanteDestinoSeleccionada.origenEgresoId || undefined, tipoCobertura, esTrasladoCompleto,
         expectedVersion: escenarioActivo.version ?? 1, estamentoPersonal: origenSeleccionado.estamentoPersonal || 'DOCENTE'
       }, rol);
-      await refrescarEscenariosYPropuestas(escenarioActivo.id); mostrarFeedback('Propuesta evaluada y agregada al escenario What-If.');
+      await refrescarEscenariosYPropuestas(escenarioActivo.id);
+      const nombreOrigen = origenSeleccionado.nombreDocente;
+      setOrigenSeleccionado(null);
+      setVacanteDestinoId('');
+      mostrarFeedback(`Calce de ${nombreOrigen} agregado al borrador "${escenarioActivo.nombre}" (aún no modifica la nómina hasta aplicar).`);
     }, 'Error simulando calce');
+
+  const handleCalzarDirecto = (origen: OrigenSeleccionado, vacante: Docente) => {
+    if (!escenarioActivo) return;
+    const esTraslado = !origen.carrilLabel.toLowerCase().includes('remanente');
+    const tipoCob = vacante.vacanteCondicional ? 'TRANSITORIA_CONDICIONAL' : 'DEFINITIVA';
+    ejecutarOperacion('Creando calce en borrador...', async () => {
+      await agregarPropuestaCalce({
+        escenarioId: escenarioActivo.id,
+        periodo: periodoActivo,
+        docenteOrigenId: origen.docenteId,
+        vacanteDestinoId: vacante.id,
+        solicitudMovilidadId: origen.solicitudMovilidadId,
+        egresoOrigenId: vacante.origenEgresoId || undefined,
+        tipoCobertura: tipoCob,
+        esTrasladoCompleto: esTraslado,
+        expectedVersion: escenarioActivo.version ?? 1,
+        estamentoPersonal: origen.estamentoPersonal || 'DOCENTE'
+      }, rol);
+      await refrescarEscenariosYPropuestas(escenarioActivo.id);
+      setOrigenSeleccionado(null);
+      setVacanteDestinoId('');
+      mostrarFeedback(`Calce de ${origen.nombreDocente} agregado al borrador "${escenarioActivo.nombre}" (aún no modifica la nómina hasta aplicar).`);
+    }, 'Error creando calce rápido');
+  };
+
+  const handleAsignarPaqueteVacantes = (vacantes: Docente[]) => {
+    if (!escenarioActivo || !origenSeleccionado || vacantes.length === 0) return;
+    const origen = origenSeleccionado;
+    const esRemanente = origen.carrilLabel.toLowerCase().includes('remanente');
+    ejecutarOperacion(`Asignando paquete de ${vacantes.length} vacante(s)...`, async () => {
+      let versionActual = escenarioActivo.version ?? 1;
+      let creadas = 0;
+      try {
+        for (let idx = 0; idx < vacantes.length; idx++) {
+          const v = vacantes[idx];
+          await agregarPropuestaCalce({
+            escenarioId: escenarioActivo.id,
+            periodo: periodoActivo,
+            docenteOrigenId: origen.docenteId,
+            vacanteDestinoId: v.id,
+            solicitudMovilidadId: origen.solicitudMovilidadId,
+            egresoOrigenId: v.origenEgresoId || undefined,
+            tipoCobertura: v.vacanteCondicional ? 'TRANSITORIA_CONDICIONAL' : 'DEFINITIVA',
+            esTrasladoCompleto: idx === 0 && !esRemanente,
+            expectedVersion: versionActual,
+            estamentoPersonal: origen.estamentoPersonal || 'DOCENTE'
+          }, rol);
+          versionActual += 1;
+          creadas += 1;
+        }
+      } finally {
+        await refrescarEscenariosYPropuestas(escenarioActivo.id);
+      }
+      setOrigenSeleccionado(null);
+      setVacanteDestinoId('');
+      mostrarFeedback(`Paquete asignado: ${creadas} vacante(s) agregadas para ${origen.nombreDocente} al borrador "${escenarioActivo.nombre}".`);
+    }, 'Error asignando paquete de vacantes');
+  };
 
   const handleResolverRebote = (propuestaId: string, estadoResolucion: 'CUBIERTA_EN_CADENA' | 'DERIVADA_A_CONCURSO_GDP', reboteCubiertoPorPropuestaId?: string) =>
     escenarioActivo && ejecutarOperacion('Registrando cierre de vacante NN-Rebote...', async () => {
@@ -635,9 +1042,12 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
         solicitudes,
         docentesTerritorio: docentesNoVacantes,
         propuestas,
-        colegiosByRbd
+        colegiosByRbd,
+        vacantesAsistentesNn,
+        asistentesPendientes: colas.asistentesPendientes,
+        remanentes
       }),
-    [vacantesNn, solicitudes, docentesNoVacantes, propuestas, colegiosByRbd]
+    [vacantesNn, solicitudes, docentesNoVacantes, propuestas, colegiosByRbd, vacantesAsistentesNn, colas.asistentesPendientes, remanentes]
   );
 
   const handleAceptarCandidatoLaMesa = (caso: CasoVacanteLaMesa, cand: CandidatoSugeridoMesa) => {
@@ -649,17 +1059,17 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
           periodo: periodoActivo,
           docenteOrigenId: cand.solicitud.docenteId,
           vacanteDestinoId: caso.vacante.id,
-          solicitudMovilidadId: cand.solicitud.id,
+          solicitudMovilidadId: cand.solicitudId,
           egresoOrigenId: caso.vacante.origenEgresoId || undefined,
           tipoCobertura: caso.vacante.vacanteCondicional ? 'TRANSITORIA_CONDICIONAL' : 'DEFINITIVA',
           esTrasladoCompleto: cand.candidato.esTrasladoCompleto !== false,
           expectedVersion: escenarioActivo.version ?? 1,
-          estamentoPersonal: 'DOCENTE'
+          estamentoPersonal: cand.estamentoPersonal || 'DOCENTE'
         },
         rol
       );
       await refrescarEscenariosYPropuestas(escenarioActivo.id);
-      mostrarFeedback(`Propuesta aceptada: ${cand.solicitud.nombreDocente} asignado a vacante.`);
+      mostrarFeedback(`Propuesta aceptada: ${cand.solicitud.nombreDocente} agregado al borrador "${escenarioActivo.nombre}".`);
     }, 'Error aceptando propuesta en La Mesa');
   };
 
@@ -775,15 +1185,39 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
   return (
     <div className="space-y-4">
       {feedback && (
-        <div className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between shadow-sm ${feedback.tipo === 'success' ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-rose-50 border-rose-300 text-rose-900'}`}>
-          <div className="flex items-center gap-2">{feedback.tipo === 'success' ? <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" /> : <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />}<span>{feedback.mensaje}</span></div>
-          <button type="button" onClick={() => setFeedback(null)} className="p-1 hover:opacity-70"><X className="w-3.5 h-3.5" /></button>
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 max-w-md w-[calc(100vw-2.5rem)] p-3.5 rounded-2xl border text-xs font-bold flex items-start justify-between gap-2 shadow-2xl backdrop-blur-xs transition-all ${
+            feedback.tipo === 'success'
+              ? 'bg-emerald-950/95 border-emerald-500/60 text-emerald-50'
+              : 'bg-rose-950/95 border-rose-500/60 text-rose-50'
+          }`}
+        >
+          <div className="flex items-start gap-2">
+            {feedback.tipo === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+            )}
+            <span className="leading-snug">{feedback.mensaje}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="p-0.5 text-white/70 hover:text-white shrink-0"
+            aria-label="Cerrar notificación"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
       <StageGatesHeader
         periodoActivo={periodoActivo} puedeEditarMovilidad={puedeEditarMovilidad} puedeValidarGdp={puedeValidarGdp} puedeConsolidar={puedeConsolidar}
-        operacionEnCurso={operacionEnCurso} escenariosCount={escenarios.length} escenarioActivo={escenarioActivo} pausaRevision={pausaRevision}
+        operacionEnCurso={operacionEnCurso} escenariosCount={escenarios.length} escenarioActivo={escenarioActivo}
+        escenarios={escenarios} onChangeEscenarioActivoId={setEscenarioActivoId}
+        pausaRevision={pausaRevision}
         previewNnPendientes={previewNnPendientes} proyeccionTechoPiso={proyeccionTechoPiso} kpis={kpis} metricasEscenario={metricasEscenario}
         consolidacionDeshabilitada={consolidacionDeshabilitada} tooltipConsolidacion={tooltipConsolidacion} vistaInternaMesa={vistaInternaMesa}
         casosNoContinuidadCount={casosNoContinuidadConsolidados.length} onCambiarVistaInterna={setVistaInternaMesa}
@@ -797,6 +1231,8 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
         onDescargarActaWord={handleDescargarActaWord}
         onExportarVacantesConcurso={handleExportarVacantesConcurso}
         syncPendientes={syncPendientes} onReintentarSync={handleReintentarSync} reintentandoSync={reintentandoSync}
+        contradiccionesIntraEscuelaCount={contradiccionesIntraEscuela.lista.length}
+        onAbrirContradicciones={() => setModalContradiccionesOpen(true)}
       />
 
       {vistaInternaMesa === 'la_mesa' ? (
@@ -823,6 +1259,10 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
           }
           onImprimirNotificacion={handleImprimirNotificacion}
           onIrATableroTecnico={() => setVistaInternaMesa('tablero')}
+          onIrATableroConVacante={vacId => {
+            setVacanteDestinoId(vacId);
+            setVistaInternaMesa('tablero');
+          }}
         />
       ) : vistaInternaMesa === 'analisis_no_continuidad' ? (
         <AnalisisNoContinuidadPanel casosNoContinuidadConsolidados={casosNoContinuidadConsolidados} colegiosByRbd={colegiosByRbd} comunasDisponibles={comunasDisponibles} periodoActivo={periodoActivo} onFeedback={mostrarFeedback} />
@@ -846,6 +1286,13 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
             filtroTipoEscuelaRemanente={filtroTipoEscuelaRemanente} onChangeFiltroTipoEscuelaRemanente={setFiltroTipoEscuelaRemanente}
             filtroEscuelaCol1={filtroEscuelaCol1} onChangeFiltroEscuelaCol1={setFiltroEscuelaCol1} escuelasDisponibles={escuelasCol1}
             filtroComunaCol1={filtroComunaCol1} onChangeFiltroComunaCol1={cambiarComunaCol1}
+            filtroCalidadCol1={filtroCalidadCol1} onChangeFiltroCalidadCol1={setFiltroCalidadCol1}
+            propuestasPorDocenteId={propuestasPorDocenteId}
+            contradiccionesPorFuncionarioId={contradiccionesIntraEscuela.porFuncionarioId}
+            vacanteDestinoSeleccionada={vacanteDestinoSeleccionada}
+            preEvalPorFuncionarioId={preEvalPorFuncionarioId}
+            puedeCalzarRapido={puedeCalzarRapido}
+            onCalzarDirectoOrigen={orig => vacanteDestinoSeleccionada && handleCalzarDirecto(orig, vacanteDestinoSeleccionada)}
             colegiosByRbd={colegiosByRbd} docentesById={docentesById} comunasDisponibles={comunasDisponibles} origenSeleccionado={origenSeleccionado}
             onSelectOrigen={setOrigenSeleccionado} busquedaTitularNc={ncForm.busqueda} onChangeBusquedaTitularNc={v => setNcForm(f => ({ ...f, busqueda: v }))}
             docenteNcId={ncForm.docId} onChangeDocenteNcId={v => setNcForm(f => ({ ...f, docId: v }))}
@@ -855,14 +1302,14 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
             titularesDisponiblesNc={colas.titularesNcDisp} solicitudesNoContinuidadFiltradas={colas.solNcFiltradas}
             docentesNoContinuidadPendientesFiltrados={colas.docPendFiltrados} onCrearNoContinuidad={handleCrearNoContinuidad}
             onFormalizarNoContinuidadDesdeGdp={doc => registrarNoContinuidadDocente(doc, [doc.observacionesDirector, doc.observacionesSlep, doc.observacionesPal].map(x => (x || '').trim()).filter(Boolean).join(' | ') || 'No Continuidad informada en Propuesta GDP')}
-            solicitudesTrasladosFiltradas={colas.solTrasladosFiltradas} onAbrirModalTraslado={() => setTrasladoModal(m => ({ ...m, open: true }))} onAvanzarFlujo={handleAvanzarFlujo}
-            onEliminarSolicitud={sol => ejecutarOperacion('Eliminando solicitud...', async () => { await eliminarSolicitudMovilidad(sol.id, rol); if (origenSeleccionado?.solicitudMovilidadId === sol.id) setOrigenSeleccionado(null); await recargarModuloMovilidad(); mostrarFeedback(`Solicitud de ${sol.nombreDocente} eliminada.`); }, 'Error eliminando solicitud')}
+            solicitudesTrasladosFiltradas={colas.solTrasladosFiltradas} onAbrirModalTraslado={() => setTrasladoModal(m => ({ ...m, open: true }))} onAvanzarFlujo={handleAvanzarFlujo} onRetrocederFlujo={handleRetrocederFlujo}
+            onEliminarSolicitud={sol => ejecutarOperacion('Eliminando solicitud...', async () => { await eliminarSolicitudMovilidad(sol.id, rol); if (origenSeleccionado?.solicitudMovilidadId === sol.id) setOrigenSeleccionado(null); setSolicitudes(prev => prev.filter(s => s.id !== sol.id)); mostrarFeedback(`Solicitud de ${sol.nombreDocente} eliminada.`); }, 'Error eliminando solicitud')}
             remanentesTotalCount={remanentes.length} remanentesFiltrados={colas.remanentesFiltrados}
             solicitudesAsistentesFiltradas={colas.solAsistentesFiltradas} asistentesNoContinuidadPendientes={colas.asistentesPendientes}
             onAgregarAsistenteACola={handleAgregarAsistenteACola} egresosFiltrados={colas.egresosFiltrados}
             onAbrirModalNuevoEgreso={() => setEgresoModal({ open: true, editId: undefined, q: '', docId: '', causal: 'renuncia_voluntaria', certeza: 'en_tramite', excepcion3Anios: false, cpeipFirme: false, fechaCese: '', decreto: '', obs: '', generarVacante: true })}
             onAbrirModalEditarEgreso={eg => setEgresoModal({ open: true, editId: eg.id, q: '', docId: eg.docenteId, causal: eg.causal, certeza: eg.certeza, excepcion3Anios: eg.excepcionJubilacion3Anios, cpeipFirme: Boolean(eg.cpeipNotificacionFirme), fechaCese: eg.fechaCese || '', decreto: eg.numeroDecreto || '', obs: eg.observaciones || '', generarVacante: !eg.vacanteDocenteId })}
-            onEliminarEgreso={eg => ejecutarOperacion('Eliminando egreso proyectado...', async () => { await eliminarEgresoProyectado(eg.id, rolParaGdp); await recargarModuloMovilidad(); mostrarFeedback(`Egreso de ${eg.nombreDocente} eliminado.`); }, 'Error eliminando egreso')}
+            onEliminarEgreso={eg => ejecutarOperacion('Eliminando egreso proyectado...', async () => { await eliminarEgresoProyectado(eg.id, rolParaGdp); await refrescarSoloEgresos(); mostrarFeedback(`Egreso de ${eg.nombreDocente} eliminado.`); }, 'Error eliminando egreso')}
             onAbrirReversoEgreso={eg => setReversoModal({ egreso: eg, motivo: '' })}
           />
           <SimuladorCalcePanel
@@ -878,6 +1325,8 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
             onEliminarPropuesta={propId => escenarioActivo && ejecutarOperacion('Eliminando propuesta...', async () => { await eliminarPropuestaCalce(propId, rol); await refrescarEscenariosYPropuestas(escenarioActivo.id); }, 'Error eliminando propuesta')}
             onResolverRebote={handleResolverRebote} onAbrirCompararGemini={handleAbrirCompararGemini}
             onAbrirResolucionExenta={abrirResolucionModal} onExportarNominaActosGdp={handleExportarNominaActosGdp}
+            preEvaluacionManual={preEvaluacionManual}
+            onIrATrasladosSinFirma={() => setTabCol1('traslados')}
           />
           <BolsaVacantesPanel
             vacantesFiltradas={vacantesFiltradas}
@@ -890,6 +1339,13 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
             comunasDisponibles={comunasDisponibles} vacanteDestinoId={vacanteDestinoId} onSelectVacanteDestino={setVacanteDestinoId}
             colegiosByRbd={colegiosByRbd} asignaturasPorCubrirPorVacante={asignaturasPorCubrirPorVacante}
             onVerAsignaturasModal={setVacanteAsignaturasModal} origenSeleccionado={origenSeleccionado} onAbrirHomologacionTp={setVacanteHomologacionModal}
+            propuestasPorVacanteId={propuestasPorVacanteId}
+            contradiccionesPorVacanteId={contradiccionesIntraEscuela.porVacanteId}
+            preEvalPorVacanteId={preEvalPorVacanteId}
+            puedeCalzarRapido={puedeCalzarRapido}
+            operacionEnCurso={operacionEnCurso}
+            onCalzarDirectoVacante={v => origenSeleccionado && handleCalzarDirecto(origenSeleccionado, v)}
+            onAsignarPaqueteVacantes={handleAsignarPaqueteVacantes}
           />
         </div>
       )}
@@ -925,13 +1381,74 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
           <div className="flex items-center justify-between pt-2 border-t border-slate-100"><span className="text-[11px] text-slate-500">Las asignaciones horarias existentes se conservarán íntegras.</span><div className="flex gap-2"><button type="button" onClick={() => setPreviewNnModal(s => ({ ...s, open: false }))} className="px-3 py-1.5 text-xs font-bold bg-slate-100 text-slate-700 rounded-xl">Cancelar</button><button type="button" disabled={previewNnModal.loading || previewNnModal.items.length === 0 || Boolean(operacionEnCurso)} onClick={handleConfirmarSaneamientoNn} className="px-4 py-1.5 text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white rounded-xl disabled:opacity-50">Confirmar Saneamiento ({previewNnModal.items.length})</button></div></div>
         </ModalShell>
       )}
-      {modalConsolidar && escenarioActivo && (
-        <ModalShell title={<><FileCheck2 className="w-5 h-5 text-emerald-600" /><span>Confirmar Consolidación Territorial Atómica</span></>} subtitle={`Escenario: ${escenarioActivo.nombre} (v${escenarioActivo.version ?? 1})`} onClose={() => setModalConsolidar(false)}>
-          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1.5 tabular-nums"><div>• Propuestas válidas a ejecutar: <strong>{metricasEscenario.propuestasValidas}</strong></div><div>• Vacantes NN de destino reemplazadas: <strong>{metricasEscenario.propuestasValidas}</strong></div><div>• Vacantes NN-Rebote en escuelas de origen: <strong>{metricasEscenario.rebotesGenerados}</strong></div></div>
-          <p className="text-[11px] text-slate-600">Esta operación ejecutará una transacción atómica (RPC / SQLite) con verificación optimista de versión y sincronizará las dotaciones.</p>
-          <div className="flex justify-end gap-2"><button type="button" onClick={() => setModalConsolidar(false)} className="px-3 py-1.5 text-xs font-bold bg-slate-100 text-slate-700 rounded-xl">Cancelar</button><button type="button" onClick={handleConfirmarConsolidacion} disabled={Boolean(operacionEnCurso)} className="px-4 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl disabled:opacity-50">Ejecutar Consolidación Definitiva</button></div>
-        </ModalShell>
-      )}
+      {modalConsolidar && escenarioActivo && (() => {
+        const propsValidas = propuestas.filter(p => !p.bloqueaConsolidacion);
+        const totalHorasMov = propsValidas.reduce((s, p) => s + Number(p.horasAsignadas || 0), 0);
+        const totalAsistentesMov = propsValidas.filter(p => p.estamentoPersonal === 'ASISTENTE').length;
+        const totalDocentesMov = propsValidas.length - totalAsistentesMov;
+        const rbdsImpactados = new Set<string>();
+        for (const p of propsValidas) {
+          if (p.rbdOrigen) rbdsImpactados.add(p.rbdOrigen);
+          if (p.rbdDestino) rbdsImpactados.add(p.rbdDestino);
+        }
+        const rebotesCadena = propsValidas.filter(p => p.generaRebote && p.estadoResolucionRebote === 'CUBIERTA_EN_CADENA').length;
+        const rebotesConcurso = propsValidas.filter(p => p.generaRebote && p.estadoResolucionRebote === 'DERIVADA_A_CONCURSO_GDP').length;
+        return (
+          <ModalShell title={<><FileCheck2 className="w-5 h-5 text-emerald-600" /><span>Resumen de Impacto — Aplicar en Nómina</span></>} subtitle={`Escenario: ${escenarioActivo.nombre} (v${escenarioActivo.version ?? 1})`} onClose={() => setModalConsolidar(false)} maxWidth="max-w-2xl">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs tabular-nums">
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200">
+                <div className="text-[10px] font-bold uppercase text-emerald-700">Movimientos</div>
+                <div className="text-lg font-black text-emerald-950">{propsValidas.length}</div>
+                <div className="text-[10px] text-emerald-800">{totalDocentesMov} doc. · {totalAsistentesMov} AA.EE.</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200">
+                <div className="text-[10px] font-bold uppercase text-indigo-700">Horas movilizadas</div>
+                <div className="text-lg font-black text-indigo-950">{totalHorasMov}h</div>
+                <div className="text-[10px] text-indigo-800">en minutos exactos</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[10px] font-bold uppercase text-slate-600">Escuelas</div>
+                <div className="text-lg font-black text-slate-900">{rbdsImpactados.size}</div>
+                <div className="text-[10px] text-slate-600">con cambios</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200">
+                <div className="text-[10px] font-bold uppercase text-amber-800">Vac. de salida</div>
+                <div className="text-lg font-black text-amber-950">{metricasEscenario.rebotesGenerados}</div>
+                <div className="text-[10px] text-amber-900">{rebotesCadena} cad. · {rebotesConcurso} conc.</div>
+              </div>
+            </div>
+
+            <div className="border border-slate-200 rounded-xl overflow-hidden">
+              <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-600">
+                Detalle de cambios a aplicar ({propsValidas.length})
+              </div>
+              <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 text-xs">
+                {propsValidas.map(p => (
+                  <div key={p.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-slate-900 truncate">{p.nombreDocente}</div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {colegiosByRbd.get(p.rbdOrigen)?.nombre || p.rbdOrigen} → <span className="font-semibold text-slate-800">{colegiosByRbd.get(p.rbdDestino)?.nombre || p.rbdDestino}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                      <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 text-[10px] font-bold">{p.horasAsignadas}h</span>
+                      {p.generaRebote && (
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${p.estadoResolucionRebote === 'DERIVADA_A_CONCURSO_GDP' ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-indigo-50 text-indigo-800 border-indigo-200'}`}>
+                          {p.estadoResolucionRebote === 'DERIVADA_A_CONCURSO_GDP' ? 'Concurso GDP' : 'Cadena'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-600">Esta operación ejecutará una transacción atómica (RPC / SQLite) con verificación optimista de versión y sincronizará las dotaciones.</p>
+            <div className="flex justify-end gap-2"><button type="button" onClick={() => setModalConsolidar(false)} className="px-3 py-1.5 text-xs font-bold bg-slate-100 text-slate-700 rounded-xl">Cancelar</button><button type="button" onClick={handleConfirmarConsolidacion} disabled={Boolean(operacionEnCurso)} className="px-4 py-1.5 text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl disabled:opacity-50">Ejecutar Consolidación Definitiva</button></div>
+          </ModalShell>
+        );
+      })()}
       {trasladoModal.open && (
         <ModalShell title="Nueva Solicitud de Traslado Voluntario (Rúbrica Ponderada)" onClose={() => setTrasladoModal(m => ({ ...m, open: false }))} maxWidth="max-w-xl">
           <form onSubmit={handleGuardarTraslado} className="space-y-3">
@@ -1021,6 +1538,78 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
 
       {vacanteAsignaturasModal && <VacanteAsignaturasModal vacante={vacanteAsignaturasModal} colegiosByRbd={colegiosByRbd} asignaturasPorCubrirPorVacante={asignaturasPorCubrirPorVacante} onSelectDestino={setVacanteDestinoId} onClose={() => setVacanteAsignaturasModal(null)} />}
       {vacanteHomologacionModal && <HomologacionTpModal vacante={vacanteHomologacionModal} origenSeleccionado={origenSeleccionado} docentesById={docentesById} colegiosByRbd={colegiosByRbd} cursosTerritorio={cursosTerritorio} onClose={() => setVacanteHomologacionModal(null)} onError={msg => mostrarFeedback(msg, 'error')} />}
+
+      {modalContradiccionesOpen && (
+        <ModalShell
+          title={<><AlertTriangle className="w-4 h-4 text-amber-600" /><span>Auditoría de Contradicciones Intra-Escuela ({contradiccionesIntraEscuela.lista.length})</span></>}
+          subtitle="Establecimientos que levantaron una vacante o necesidad mientras mantienen sin continuidad o disponible a un funcionario del mismo perfil/función."
+          onClose={() => setModalContradiccionesOpen(false)}
+          maxWidth="max-w-5xl"
+        >
+          {contradiccionesIntraEscuela.lista.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-500">
+              No se detectaron contradicciones intra-escuela en el periodo {periodoActivo}.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-[11px] font-semibold text-slate-600">
+                  Revisa estos casos con la dirección del establecimiento antes de aprobar traslados o concursos externos.
+                </span>
+                <button
+                  type="button"
+                  onClick={handleExportarContradiccionesExcel}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Exportar Excel (.xlsx)</span>
+                </button>
+              </div>
+              <div className="border border-slate-200 rounded-xl overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-amber-50 text-[10px] font-black uppercase text-amber-950 border-b border-amber-200">
+                    <tr>
+                      <th className="p-2.5">Escuela / Comuna</th>
+                      <th className="p-2.5">Necesidad Declarada</th>
+                      <th className="p-2.5">Funcionario Sin Continuidad / Disp.</th>
+                      <th className="p-2.5">Origen en Mesa</th>
+                      <th className="p-2.5">Coincidencia Detectada</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {contradiccionesIntraEscuela.lista.map(c => (
+                      <tr key={c.id} className="hover:bg-slate-50 align-top">
+                        <td className="p-2.5">
+                          <div className="font-bold text-slate-900">{c.establecimientoNombre}</div>
+                          <div className="text-[10px] text-slate-500">
+                            RBD {c.rbd}{c.comuna ? ` · ${c.comuna}` : ''} · {c.tipoPersonal}
+                          </div>
+                        </td>
+                        <td className="p-2.5">
+                          <div className="font-bold text-indigo-900">{c.vacanteTitulo}</div>
+                          <div className="text-[10px] text-slate-600 tabular-nums">{c.vacanteHoras}h</div>
+                        </td>
+                        <td className="p-2.5">
+                          <div className="font-bold text-slate-900">{c.funcionarioNombre}</div>
+                          <div className="text-[10px] text-slate-500 tabular-nums">
+                            {c.funcionarioRun} · {c.funcionarioCalidad} · {c.funcionarioHoras}h
+                          </div>
+                        </td>
+                        <td className="p-2.5 text-[11px] font-semibold text-rose-800">
+                          {c.funcionarioEstadoOrigen}
+                        </td>
+                        <td className="p-2.5 text-[11px] text-amber-950 font-medium">
+                          {c.motivoCoincidencia}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </ModalShell>
+      )}
 
       {comparativaState.open && (
         <ModalShell title={<><Sparkles className="w-4 h-4 text-indigo-600" /><span>Comparativa Ejecutiva de Escenarios (Gemini + Motor Determinista)</span></>} onClose={() => setComparativaState(s => ({ ...s, open: false }))} maxWidth="max-w-3xl">

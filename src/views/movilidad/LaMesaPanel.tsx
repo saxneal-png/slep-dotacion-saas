@@ -27,6 +27,7 @@ export interface LaMesaPanelProps {
   onEliminarPropuesta: (propuestaId: string) => void;
   onImprimirNotificacion: (solicitud: SolicitudMovilidad, propuesta?: PropuestaCalce) => void;
   onIrATableroTecnico: () => void;
+  onIrATableroConVacante?: (vacanteId: string) => void;
 }
 
 const ETIQUETA_CARRIL: Record<SolicitudMovilidad['carril'], string> = {
@@ -70,12 +71,41 @@ export const LaMesaPanel: React.FC<LaMesaPanelProps> = ({
   onAceptarCandidato,
   onEliminarPropuesta,
   onImprimirNotificacion,
-  onIrATableroTecnico
+  onIrATableroTecnico,
+  onIrATableroConVacante
 }) => {
   const [filtroEstado, setFiltroEstado] = useState<'POR_DECIDIR' | 'TODAS' | 'CUBIERTAS'>('POR_DECIDIR');
+  const [filtroComuna, setFiltroComuna] = useState('TODAS');
+  const [filtroEscuela, setFiltroEscuela] = useState('TODAS');
+  const [filtroPersonal, setFiltroPersonal] = useState<'TODOS' | 'DOCENTE' | 'ASISTENTE'>('TODOS');
   const [busqueda, setBusqueda] = useState('');
   const [alternativasAbiertas, setAlternativasAbiertas] = useState<Record<string, boolean>>({});
   const [porQueAbierto, setPorQueAbierto] = useState<Record<string, boolean>>({});
+
+  const comunasEnCasos = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          casos
+            .map(c => c.establecimiento?.comuna || colegiosByRbd.get(c.vacante.rbd)?.comuna || '')
+            .filter(Boolean)
+        )
+      ).sort((a, b) => a.localeCompare(b, 'es')),
+    [casos, colegiosByRbd]
+  );
+
+  const escuelasEnCasos = useMemo(() => {
+    const mapa = new Map<string, Establecimiento>();
+    for (const c of casos) {
+      const est = c.establecimiento || colegiosByRbd.get(c.vacante.rbd);
+      if (!est) continue;
+      if (filtroComuna !== 'TODAS' && est.comuna !== filtroComuna) continue;
+      mapa.set(est.rbd, est);
+    }
+    return Array.from(mapa.values()).sort((a, b) =>
+      (a.nombre || '').localeCompare(b.nombre || '', 'es')
+    );
+  }, [casos, colegiosByRbd, filtroComuna]);
 
   const total = casos.length;
   const cubiertasCount = casos.filter(c => c.estado === 'CUBIERTA').length;
@@ -87,8 +117,12 @@ export const LaMesaPanel: React.FC<LaMesaPanelProps> = ({
     return casos.filter(caso => {
       if (filtroEstado === 'POR_DECIDIR' && caso.estado !== 'ABIERTA') return false;
       if (filtroEstado === 'CUBIERTAS' && caso.estado !== 'CUBIERTA') return false;
+      const tipoCaso = caso.tipoPersonal || (caso.vacante.id.startsWith('vac_ast_') ? 'ASISTENTE' : 'DOCENTE');
+      if (filtroPersonal !== 'TODOS' && tipoCaso !== filtroPersonal) return false;
+      const est = caso.establecimiento || colegiosByRbd.get(caso.vacante.rbd);
+      if (filtroComuna !== 'TODAS' && (est?.comuna || '') !== filtroComuna) return false;
+      if (filtroEscuela !== 'TODAS' && caso.vacante.rbd !== filtroEscuela) return false;
       if (!q) return true;
-      const est = caso.establecimiento;
       const texto = [
         caso.vacante.asignaturaPrincipal,
         caso.vacante.nombres,
@@ -104,7 +138,7 @@ export const LaMesaPanel: React.FC<LaMesaPanelProps> = ({
         .toLowerCase();
       return texto.includes(q);
     });
-  }, [casos, filtroEstado, busqueda]);
+  }, [casos, filtroEstado, filtroPersonal, filtroComuna, filtroEscuela, busqueda, colegiosByRbd]);
 
   const toggleAlternativas = (id: string) =>
     setAlternativasAbiertas(prev => ({ ...prev, [id]: !prev[id] }));
@@ -146,39 +180,92 @@ export const LaMesaPanel: React.FC<LaMesaPanelProps> = ({
         </div>
 
         {/* Filtros */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 pt-1">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {(
-              [
-                { id: 'POR_DECIDIR', label: `Por decidir (${porDecidirCount})` },
-                { id: 'TODAS', label: `Todas (${total})` },
-                { id: 'CUBIERTAS', label: `Cubiertas (${cubiertasCount})` }
-              ] as const
-            ).map(tab => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFiltroEstado(tab.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
-                  filtroEstado === tab.id
-                    ? 'bg-slate-900 text-white'
-                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+        <div className="space-y-2 pt-1">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {(
+                [
+                  { id: 'POR_DECIDIR', label: `Por decidir (${porDecidirCount})` },
+                  { id: 'TODAS', label: `Todas (${total})` },
+                  { id: 'CUBIERTAS', label: `Cubiertas (${cubiertasCount})` }
+                ] as const
+              ).map(tab => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setFiltroEstado(tab.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors ${
+                    filtroEstado === tab.id
+                      ? 'bg-slate-900 text-white'
+                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative sm:w-72">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+              <input
+                type="text"
+                value={busqueda}
+                onChange={e => setBusqueda(e.target.value)}
+                placeholder="Buscar especialidad, escuela o docente..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-xl"
+              />
+            </div>
           </div>
 
-          <div className="relative sm:w-72">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-            <input
-              type="text"
-              value={busqueda}
-              onChange={e => setBusqueda(e.target.value)}
-              placeholder="Buscar especialidad, escuela o docente..."
-              className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-xl"
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <select
+              aria-label="Filtrar por comuna en Vista Guiada"
+              value={filtroComuna}
+              onChange={e => {
+                const next = e.target.value;
+                setFiltroComuna(next);
+                if (
+                  next !== 'TODAS' &&
+                  filtroEscuela !== 'TODAS' &&
+                  colegiosByRbd.get(filtroEscuela)?.comuna !== next
+                ) {
+                  setFiltroEscuela('TODAS');
+                }
+              }}
+              className="px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-xl"
+            >
+              <option value="TODAS">Comuna: Todas</option>
+              {comunasEnCasos.map(c => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filtrar por escuela en Vista Guiada"
+              value={filtroEscuela}
+              onChange={e => setFiltroEscuela(e.target.value)}
+              className="px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-xl"
+            >
+              <option value="TODAS">Escuela: Todas</option>
+              {escuelasEnCasos.map(est => (
+                <option key={est.rbd} value={est.rbd}>
+                  {est.nombre} ({est.rbd})
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filtrar por tipo de personal en Vista Guiada"
+              value={filtroPersonal}
+              onChange={e => setFiltroPersonal(e.target.value as 'TODOS' | 'DOCENTE' | 'ASISTENTE')}
+              className="px-2.5 py-1.5 text-xs font-semibold bg-slate-50 border border-slate-300 rounded-xl"
+            >
+              <option value="TODOS">Personal: Todos</option>
+              <option value="DOCENTE">Docentes (Ley 20.903)</option>
+              <option value="ASISTENTE">Asistentes (Ley 21.109)</option>
+            </select>
           </div>
         </div>
       </div>
@@ -219,10 +306,17 @@ export const LaMesaPanel: React.FC<LaMesaPanelProps> = ({
                           Vacante Condicional
                         </span>
                       )}
+                      {(caso.tipoPersonal === 'ASISTENTE' || v.id.startsWith('vac_ast_')) && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-teal-100 text-teal-900 border border-teal-300">
+                          AA.EE. Ley 21.109
+                        </span>
+                      )}
                       {caso.estado === 'CUBIERTA' && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
                           <CheckCircle2 className="w-3 h-3" />
-                          <span>Cubierta</span>
+                          <span>
+                            {caso.propuesta?.estado === 'CONSOLIDADA' ? 'Aplicada' : 'En borrador'}
+                          </span>
                         </span>
                       )}
                     </div>
@@ -291,7 +385,11 @@ export const LaMesaPanel: React.FC<LaMesaPanelProps> = ({
                     </span>
                     <button
                       type="button"
-                      onClick={onIrATableroTecnico}
+                      onClick={() =>
+                        onIrATableroConVacante
+                          ? onIrATableroConVacante(v.id)
+                          : onIrATableroTecnico()
+                      }
                       className="text-xs font-bold text-indigo-700 hover:underline"
                     >
                       Buscar manualmente
@@ -320,7 +418,13 @@ export const LaMesaPanel: React.FC<LaMesaPanelProps> = ({
                                   {cand.solicitud.nombreDocente}
                                 </span>
                                 <span className="px-1.5 py-0.5 rounded bg-white/80 border border-slate-300 text-[10px] font-bold text-slate-700">
-                                  {ETIQUETA_CARRIL[cand.solicitud.carril]}
+                                  {cand.origenTipo === 'GDP_PENDIENTE'
+                                    ? 'Propuesta GDP'
+                                    : cand.origenTipo === 'REMANENTE'
+                                    ? 'Horas remanentes'
+                                    : cand.origenTipo === 'ASISTENTE_PENDIENTE'
+                                    ? 'AA.EE. Ley 21.109 (GDP)'
+                                    : ETIQUETA_CARRIL[cand.solicitud.carril]}
                                 </span>
                               </div>
                               <div className="text-xs font-medium">{cand.explicacion.resumenCorto}</div>

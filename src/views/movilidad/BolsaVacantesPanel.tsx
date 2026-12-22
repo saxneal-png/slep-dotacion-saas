@@ -4,6 +4,7 @@ import {
   BookOpen,
   Building2,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -20,6 +21,7 @@ import {
   CursoSae,
   Docente,
   Establecimiento,
+  PropuestaCalce,
   TipoRequerimientoVacante,
   TipoVacanteDocente
 } from '../../types';
@@ -29,8 +31,10 @@ import {
   SugerenciaHomologacionTpResult
 } from '../../services/movilidadGeminiService';
 import {
+  ContradiccionIntraEscuelaItem,
   ETIQUETAS_TIPO_VACANTE,
   OrigenSeleccionado,
+  PreEvaluacionCalceUI,
   ResumenAsignaturasVacante,
   inferirFuenteVacante
 } from './movilidadHelpers';
@@ -62,6 +66,13 @@ export interface BolsaVacantesPanelProps {
   onVerAsignaturasModal: (v: Docente) => void;
   origenSeleccionado: OrigenSeleccionado | null;
   onAbrirHomologacionTp: (vacante: Docente) => void;
+  propuestasPorVacanteId: Map<string, PropuestaCalce>;
+  contradiccionesPorVacanteId: Map<string, ContradiccionIntraEscuelaItem[]>;
+  preEvalPorVacanteId?: Map<string, PreEvaluacionCalceUI>;
+  puedeCalzarRapido?: boolean;
+  operacionEnCurso?: string | null;
+  onCalzarDirectoVacante?: (vacante: Docente) => void;
+  onAsignarPaqueteVacantes?: (vacantes: Docente[]) => void;
 }
 
 function esVacanteTecnicoProfesional(
@@ -102,22 +113,86 @@ export const BolsaVacantesPanel: React.FC<BolsaVacantesPanelProps> = ({
   asignaturasPorCubrirPorVacante,
   onVerAsignaturasModal,
   origenSeleccionado,
-  onAbrirHomologacionTp
+  onAbrirHomologacionTp,
+  propuestasPorVacanteId,
+  contradiccionesPorVacanteId,
+  preEvalPorVacanteId,
+  puedeCalzarRapido = false,
+  operacionEnCurso = null,
+  onCalzarDirectoVacante,
+  onAsignarPaqueteVacantes
 }) => {
   const [modoAgrupacion, setModoAgrupacion] = useState<ModoAgrupacionVacantes>('NINGUNA');
   const [gruposColapsados, setGruposColapsados] = useState<Set<string>>(() => new Set());
   const [paqueteIds, setPaqueteIds] = useState<string[]>([]);
   const [copiadoPaquete, setCopiadoPaquete] = useState(false);
+  const [soloLibres, setSoloLibres] = useState(false);
+  const [soloContradicciones, setSoloContradicciones] = useState(false);
+  const [ordenarPorCompatibilidad, setOrdenarPorCompatibilidad] = useState(true);
+
+  const cubiertasCount = useMemo(
+    () => vacantesFiltradas.filter(v => propuestasPorVacanteId.has(v.id)).length,
+    [vacantesFiltradas, propuestasPorVacanteId]
+  );
+
+  const contradiccionesEnListaCount = useMemo(
+    () =>
+      vacantesFiltradas.filter(
+        v => (contradiccionesPorVacanteId.get(v.id)?.length || 0) > 0
+      ).length,
+    [vacantesFiltradas, contradiccionesPorVacanteId]
+  );
+
+  const vacantesVisibles = useMemo(() => {
+    const base = vacantesFiltradas.filter(v => {
+      if (soloLibres && propuestasPorVacanteId.has(v.id)) return false;
+      if (
+        soloContradicciones &&
+        (contradiccionesPorVacanteId.get(v.id)?.length || 0) === 0
+      ) {
+        return false;
+      }
+      return true;
+    });
+    if (origenSeleccionado && preEvalPorVacanteId && ordenarPorCompatibilidad) {
+      const rank: Record<'VERDE' | 'AMARILLO' | 'ROJO', number> = {
+        VERDE: 0,
+        AMARILLO: 1,
+        ROJO: 2
+      };
+      return [...base].sort((a, b) => {
+        const ea = preEvalPorVacanteId.get(a.id);
+        const eb = preEvalPorVacanteId.get(b.id);
+        if (!ea && !eb) return 0;
+        if (!ea) return 1;
+        if (!eb) return -1;
+        if (rank[ea.semaforo] !== rank[eb.semaforo]) {
+          return rank[ea.semaforo] - rank[eb.semaforo];
+        }
+        return eb.indiceCompatibilidad - ea.indiceCompatibilidad;
+      });
+    }
+    return base;
+  }, [
+    vacantesFiltradas,
+    soloLibres,
+    soloContradicciones,
+    propuestasPorVacanteId,
+    contradiccionesPorVacanteId,
+    origenSeleccionado,
+    preEvalPorVacanteId,
+    ordenarPorCompatibilidad
+  ]);
 
   const gruposVacantes = useMemo(
     () =>
       agruparVacantesBolsa({
-        vacantes: vacantesFiltradas,
+        vacantes: vacantesVisibles,
         modo: modoAgrupacion,
         colegiosByRbd,
         asignaturasPorCubrirPorVacante
       }),
-    [vacantesFiltradas, modoAgrupacion, colegiosByRbd, asignaturasPorCubrirPorVacante]
+    [vacantesVisibles, modoAgrupacion, colegiosByRbd, asignaturasPorCubrirPorVacante]
   );
 
   const vacantesPaquete = useMemo(() => {
@@ -177,6 +252,9 @@ export const BolsaVacantesPanel: React.FC<BolsaVacantesPanelProps> = ({
     const deficit = resumenAsig?.deficitEstablecimiento || [];
     const esTp = !esCargo && esVacanteTecnicoProfesional(v, est);
     const homologacionHabilitada = Boolean(origenSeleccionado) || esTp;
+    const propCubierta = propuestasPorVacanteId.get(v.id);
+    const contradicciones = contradiccionesPorVacanteId.get(v.id) || [];
+    const preEval = origenSeleccionado ? preEvalPorVacanteId?.get(v.id) : undefined;
 
     return (
       <div
@@ -288,6 +366,107 @@ export const BolsaVacantesPanel: React.FC<BolsaVacantesPanelProps> = ({
           </div>
         )}
 
+        {preEval && (
+          <div
+            className={`px-2 py-1.5 rounded-lg border text-[10px] space-y-1 ${
+              preEval.semaforo === 'VERDE'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                : preEval.semaforo === 'AMARILLO'
+                ? 'bg-amber-50 border-amber-300 text-amber-950'
+                : 'bg-rose-50 border-rose-300 text-rose-950'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0 font-bold">
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    preEval.semaforo === 'VERDE'
+                      ? 'bg-emerald-500'
+                      : preEval.semaforo === 'AMARILLO'
+                      ? 'bg-amber-500'
+                      : 'bg-rose-500'
+                  }`}
+                />
+                <span className="tabular-nums shrink-0">{preEval.indiceCompatibilidad}%</span>
+                <span className="truncate font-semibold">{preEval.resumenCorto}</span>
+              </div>
+              {puedeCalzarRapido && onCalzarDirectoVacante && (
+                <button
+                  type="button"
+                  disabled={
+                    Boolean(operacionEnCurso) ||
+                    preEval.yaExisteDuplicadoEnEscenario ||
+                    (preEval.bloqueaConsolidacion && preEval.indiceCompatibilidad === 0)
+                  }
+                  onClick={e => {
+                    e.stopPropagation();
+                    onCalzarDirectoVacante(v);
+                  }}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-black shrink-0 transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                    preEval.yaExisteDuplicadoEnEscenario
+                      ? 'bg-slate-200 text-slate-600'
+                      : preEval.bloqueaConsolidacion
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                      : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                  }`}
+                >
+                  {preEval.yaExisteDuplicadoEnEscenario
+                    ? 'Ya en escenario'
+                    : preEval.bloqueaConsolidacion
+                    ? 'Bloqueado'
+                    : 'Calzar aquí'}
+                </button>
+              )}
+            </div>
+            {preEval.motivoBloqueo && (
+              <div className="text-[10px] font-semibold text-rose-800 leading-tight">
+                {preEval.motivoBloqueo}
+              </div>
+            )}
+          </div>
+        )}
+
+        {propCubierta && (
+          <div
+            className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1.5 ${
+              propCubierta.estado === 'CONSOLIDADA'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                : 'bg-indigo-50 border-indigo-200 text-indigo-900'
+            }`}
+          >
+            <CheckCircle2
+              className={`w-3 h-3 shrink-0 ${
+                propCubierta.estado === 'CONSOLIDADA' ? 'text-emerald-600' : 'text-indigo-600'
+              }`}
+            />
+            <span className="truncate">
+              {propCubierta.estado === 'CONSOLIDADA'
+                ? `Cubierta (Aplicada) por ${propCubierta.nombreDocente}`
+                : `Cubierta en borrador por ${propCubierta.nombreDocente}`}
+            </span>
+          </div>
+        )}
+
+        {contradicciones.length > 0 && (
+          <div className="p-2 rounded-lg bg-amber-50 border border-amber-300 text-[10px] text-amber-950 space-y-1">
+            <div className="font-black flex items-center gap-1">
+              <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
+              <span>Contradicción en esta escuela ({contradicciones.length})</span>
+            </div>
+            {contradicciones.slice(0, 2).map(c => (
+              <div key={c.id} className="leading-snug">
+                <strong>{c.funcionarioNombre}</strong> ({c.funcionarioCalidad} · {c.funcionarioHoras}h) está en{' '}
+                <em>{c.funcionarioEstadoOrigen}</em> — {c.motivoCoincidencia}
+              </div>
+            ))}
+            {contradicciones.length > 2 && (
+              <div className="font-bold text-amber-800">
+                +{contradicciones.length - 2} coincidencia(s) adicional(es)
+              </div>
+            )}
+          </div>
+        )}
+
         {v.vacanteCondicional && (
           <div className="px-2 py-1 rounded-lg bg-rose-100 text-rose-900 border border-rose-300 text-[10px] font-black flex items-center gap-1">
             <AlertTriangle className="w-3 h-3 shrink-0" />
@@ -359,12 +538,35 @@ export const BolsaVacantesPanel: React.FC<BolsaVacantesPanelProps> = ({
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
           <Building2 className="w-4 h-4 text-amber-600" />
-          <span>3. Bolsa de Vacantes NN ({vacantesFiltradas.length})</span>
+          <span>3. Bolsa de Vacantes NN ({vacantesVisibles.length})</span>
         </h2>
         <span className="text-[11px] font-bold text-slate-500 tabular-nums">
-          {vacantesFiltradas.reduce((s, v) => s + Number(v.horasContrato || 0), 0)}h total
+          {vacantesVisibles.reduce((s, v) => s + Number(v.horasContrato || 0), 0)}h total
         </span>
       </div>
+
+      {/* Banner Match Inteligente cuando hay Origen Seleccionado */}
+      {origenSeleccionado && preEvalPorVacanteId && (
+        <div className="px-2.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-1.5 min-w-0 font-bold text-indigo-950">
+            <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            <span className="truncate">
+              Match para {origenSeleccionado.nombreDocente} ({origenSeleccionado.horas}h)
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setOrdenarPorCompatibilidad(v => !v)}
+            className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border shrink-0 transition-colors ${
+              ordenarPorCompatibilidad
+                ? 'bg-indigo-600 text-white border-indigo-700'
+                : 'bg-white text-indigo-800 border-indigo-300 hover:bg-indigo-100'
+            }`}
+          >
+            {ordenarPorCompatibilidad ? 'Ordenado por calce' : 'Orden normal'}
+          </button>
+        </div>
+      )}
 
       {/* Filtros de Vacantes */}
       <div className="space-y-2">
@@ -465,6 +667,35 @@ export const BolsaVacantesPanel: React.FC<BolsaVacantesPanelProps> = ({
             <option value="FUENTE">Fuente de Financiamiento</option>
           </select>
         </div>
+
+        {/* Toggles rápidos de estado */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+          <label className="inline-flex items-center gap-1.5 font-semibold text-slate-600 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={soloLibres}
+              onChange={e => setSoloLibres(e.target.checked)}
+              className="w-3.5 h-3.5 rounded accent-indigo-600"
+            />
+            <span>
+              Solo cupos libres{cubiertasCount > 0 ? ` (${cubiertasCount} cubiertas)` : ''}
+            </span>
+          </label>
+          {(contradiccionesEnListaCount > 0 || soloContradicciones) && (
+            <button
+              type="button"
+              onClick={() => setSoloContradicciones(v => !v)}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg font-bold border transition-colors tabular-nums ${
+                soloContradicciones
+                  ? 'bg-amber-600 text-white border-amber-700'
+                  : 'bg-amber-50 text-amber-950 border-amber-300 hover:bg-amber-100'
+              }`}
+            >
+              <AlertTriangle className="w-3 h-3" />
+              <span>Solo contradicciones ({contradiccionesEnListaCount})</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Armador de Paquete de Horas */}
@@ -516,17 +747,30 @@ export const BolsaVacantesPanel: React.FC<BolsaVacantesPanelProps> = ({
               <span>Comunas: {evalPaquete.comunasDistintas.join(', ')}</span>
             )}
           </div>
+          {origenSeleccionado && puedeCalzarRapido && onAsignarPaqueteVacantes && (
+            <button
+              type="button"
+              disabled={evalPaquete.excede44h || Boolean(operacionEnCurso)}
+              onClick={() => {
+                onAsignarPaqueteVacantes(vacantesPaquete);
+                setPaqueteIds([]);
+              }}
+              className="w-full mt-1 py-1.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+            >
+              Asignar paquete a {origenSeleccionado.nombreDocente} ({evalPaquete.totalHoras}h)
+            </button>
+          )}
         </div>
       )}
 
       {/* Lista de Tarjetas / Grupos */}
       <div className="space-y-2 max-h-[600px] overflow-y-auto pr-1">
-        {vacantesFiltradas.length === 0 ? (
+        {vacantesVisibles.length === 0 ? (
           <div className="p-6 text-center text-xs text-slate-400">
             No hay vacantes NN que coincidan con los filtros actuales.
           </div>
         ) : modoAgrupacion === 'NINGUNA' ? (
-          vacantesFiltradas.map(renderTarjetaVacante)
+          vacantesVisibles.map(renderTarjetaVacante)
         ) : (
           gruposVacantes.map(g => {
             const colapsado = gruposColapsados.has(g.clave);

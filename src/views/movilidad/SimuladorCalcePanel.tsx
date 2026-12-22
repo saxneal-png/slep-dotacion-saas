@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   Award,
+  CheckCircle2,
   FileSpreadsheet,
   Layers,
   Sparkles,
@@ -22,6 +23,7 @@ import {
   ETIQUETAS_ESTADO_ESCENARIO,
   ETIQUETAS_RESOLUCION_REBOTE,
   OrigenSeleccionado,
+  PreEvaluacionCalceUI,
   calcularDesgloseTitularContrata,
   formatearMinutosAHoras,
   inferirFuenteVacante
@@ -61,6 +63,8 @@ export interface SimuladorCalcePanelProps {
   onAbrirCompararGemini: () => void;
   onAbrirResolucionExenta: () => void;
   onExportarNominaActosGdp: () => void;
+  preEvaluacionManual?: PreEvaluacionCalceUI | null;
+  onIrATrasladosSinFirma?: () => void;
 }
 
 export const SimuladorCalcePanel: React.FC<SimuladorCalcePanelProps> = ({
@@ -92,14 +96,32 @@ export const SimuladorCalcePanel: React.FC<SimuladorCalcePanelProps> = ({
   onResolverRebote,
   onAbrirCompararGemini,
   onAbrirResolucionExenta,
-  onExportarNominaActosGdp
+  onExportarNominaActosGdp,
+  preEvaluacionManual = null,
+  onIrATrasladosSinFirma
 }) => {
+  const [filtroListaPropuestas, setFiltroListaPropuestas] = useState<
+    'TODAS' | 'BLOQUEADAS' | 'REBOTES_PEND'
+  >('TODAS');
   const escenarioConsolidado =
     escenarioActivo?.estado === 'CONSOLIDADO' ||
     escenarioActivo?.estado === 'RESOLUCION_EMITIDA';
   const estadoMeta = escenarioActivo
     ? ETIQUETAS_ESTADO_ESCENARIO[escenarioActivo.estado]
     : null;
+  const bloqueadasCount = propuestas.filter(p => p.bloqueaConsolidacion).length;
+  const checklistOk =
+    (bloqueadasCount === 0 ? 1 : 0) +
+    (rebotesPendientesCount === 0 ? 1 : 0) +
+    (trasladosSinFirmaCount === 0 ? 1 : 0);
+  const propuestasVisibles = propuestas.filter(prop => {
+    if (filtroListaPropuestas === 'BLOQUEADAS') return prop.bloqueaConsolidacion;
+    if (filtroListaPropuestas === 'REBOTES_PEND') {
+      const est = prop.estadoResolucionRebote || 'PENDIENTE';
+      return prop.generaRebote && Boolean(prop.vacanteRebote) && est === 'PENDIENTE';
+    }
+    return true;
+  });
 
   return (
     <section className="xl:col-span-4 card-elevated p-4 space-y-3">
@@ -289,6 +311,54 @@ export const SimuladorCalcePanel: React.FC<SimuladorCalcePanelProps> = ({
           </label>
         </div>
 
+        {preEvaluacionManual && (
+          <div
+            className={`p-2.5 rounded-xl border text-[11px] space-y-1.5 ${
+              preEvaluacionManual.semaforo === 'VERDE'
+                ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+                : preEvaluacionManual.semaforo === 'AMARILLO'
+                ? 'bg-amber-50 border-amber-300 text-amber-950'
+                : 'bg-rose-50 border-rose-300 text-rose-950'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 font-black">
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                    preEvaluacionManual.semaforo === 'VERDE'
+                      ? 'bg-emerald-500'
+                      : preEvaluacionManual.semaforo === 'AMARILLO'
+                      ? 'bg-amber-500'
+                      : 'bg-rose-500'
+                  }`}
+                />
+                <span>
+                  Pre-evaluación: {preEvaluacionManual.indiceCompatibilidad}%
+                </span>
+              </span>
+              <span className="tabular-nums text-[10px]">
+                Total: {preEvaluacionManual.horasResultantes}h / 44h
+              </span>
+            </div>
+            <div className="text-[10px] font-semibold">
+              {preEvaluacionManual.resumenCorto}
+              {preEvaluacionManual.generaRebote ? ' · Dejará vacante de salida' : ''}
+            </div>
+            {preEvaluacionManual.motivoBloqueo && (
+              <div className="p-1.5 rounded-lg bg-rose-100 border border-rose-300 text-[10px] font-bold text-rose-900">
+                Bloqueo detectado antes de guardar: {preEvaluacionManual.motivoBloqueo}
+              </div>
+            )}
+            {preEvaluacionManual.alertas.length > 0 && (
+              <div className="space-y-0.5 text-[10px] text-amber-900">
+                {preEvaluacionManual.alertas.slice(0, 2).map((a, i) => (
+                  <div key={i}>• {a}</div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
         {puedeEditarMovilidad && (
           <button
             type="button"
@@ -298,46 +368,136 @@ export const SimuladorCalcePanel: React.FC<SimuladorCalcePanelProps> = ({
               escenarioConsolidado ||
               !origenSeleccionado ||
               !vacanteDestinoSeleccionada ||
-              Boolean(operacionEnCurso)
+              Boolean(operacionEnCurso) ||
+              Boolean(preEvaluacionManual?.yaExisteDuplicadoEnEscenario) ||
+              Boolean(
+                preEvaluacionManual?.bloqueaConsolidacion &&
+                  preEvaluacionManual.indiceCompatibilidad === 0
+              )
             }
-            className="w-full py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-colors disabled:opacity-40"
+            className={`w-full py-2 px-3 text-white rounded-xl text-xs font-bold transition-colors disabled:opacity-40 ${
+              preEvaluacionManual?.bloqueaConsolidacion
+                ? 'bg-rose-600 hover:bg-rose-700'
+                : preEvaluacionManual?.semaforo === 'VERDE'
+                ? 'bg-emerald-600 hover:bg-emerald-700'
+                : 'bg-slate-900 hover:bg-slate-800'
+            }`}
           >
-            Simular y Agregar al Escenario
+            {preEvaluacionManual?.yaExisteDuplicadoEnEscenario
+              ? 'Este calce ya está en el escenario'
+              : preEvaluacionManual?.bloqueaConsolidacion
+              ? 'Agregar al borrador (con bloqueo normativo)'
+              : 'Agregar al Borrador del Escenario'}
           </button>
         )}
       </div>
 
-      {/* Alertas de Cierre Compuerta 4 */}
-      {(rebotesPendientesCount > 0 || trasladosSinFirmaCount > 0) &&
-        !escenarioConsolidado && (
-          <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-[11px] text-amber-950 space-y-1">
-            <div className="font-black flex items-center gap-1.5">
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-              <span>Condiciones pendientes para consolidación (Compuerta 4)</span>
-            </div>
-            {rebotesPendientesCount > 0 && (
-              <div>
-                • <strong>{rebotesPendientesCount}</strong> vacante(s) NN-Rebote en estado{' '}
-                <strong>PENDIENTE</strong>: cierra cada rebote como Cubierta en Cadena o Derivada a Concurso GDP.
-              </div>
-            )}
-            {trasladosSinFirmaCount > 0 && (
-              <div>
-                • <strong>{trasladosSinFirmaCount}</strong> traslado(s) voluntario(s) aún no alcanzan{' '}
-                <strong>ACEPTADO_CON_FIRMA</strong> en Columna 1.
-              </div>
+      {/* Checklist Interactivo Pre-Consolidación (Jidoka) */}
+      {escenarioActivo && !escenarioConsolidado && propuestas.length > 0 && (
+        <div
+          className={`p-3 rounded-xl border text-[11px] space-y-2 ${
+            checklistOk === 3
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+              : 'bg-amber-50 border-amber-300 text-amber-950'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 font-black">
+            <span className="inline-flex items-center gap-1.5">
+              {checklistOk === 3 ? (
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              )}
+              <span>Listo para aplicar en nómina ({checklistOk}/3)</span>
+            </span>
+            {filtroListaPropuestas !== 'TODAS' && (
+              <button
+                type="button"
+                onClick={() => setFiltroListaPropuestas('TODAS')}
+                className="px-2 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[10px] font-bold hover:bg-slate-50"
+              >
+                Ver todas ({propuestas.length})
+              </button>
             )}
           </div>
-        )}
+          <div className="grid grid-cols-1 gap-1 text-[10px] font-bold">
+            <button
+              type="button"
+              disabled={bloqueadasCount === 0}
+              onClick={() =>
+                setFiltroListaPropuestas(prev => (prev === 'BLOQUEADAS' ? 'TODAS' : 'BLOQUEADAS'))
+              }
+              className={`px-2 py-1 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors disabled:cursor-default ${
+                bloqueadasCount === 0
+                  ? 'bg-white/70 border-emerald-200 text-emerald-800'
+                  : filtroListaPropuestas === 'BLOQUEADAS'
+                  ? 'bg-rose-600 border-rose-700 text-white'
+                  : 'bg-white border-rose-300 text-rose-900 hover:bg-rose-50'
+              }`}
+            >
+              <span>
+                {bloqueadasCount === 0
+                  ? '✓ Sin bloqueos normativos'
+                  : `${bloqueadasCount} propuesta(s) bloqueada(s)`}
+              </span>
+              {bloqueadasCount > 0 && <span className="underline">Filtrar</span>}
+            </button>
+
+            <button
+              type="button"
+              disabled={rebotesPendientesCount === 0}
+              onClick={() =>
+                setFiltroListaPropuestas(prev => (prev === 'REBOTES_PEND' ? 'TODAS' : 'REBOTES_PEND'))
+              }
+              className={`px-2 py-1 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors disabled:cursor-default ${
+                rebotesPendientesCount === 0
+                  ? 'bg-white/70 border-emerald-200 text-emerald-800'
+                  : filtroListaPropuestas === 'REBOTES_PEND'
+                  ? 'bg-amber-600 border-amber-700 text-white'
+                  : 'bg-white border-amber-300 text-amber-950 hover:bg-amber-100'
+              }`}
+            >
+              <span>
+                {rebotesPendientesCount === 0
+                  ? '✓ Todas las vacantes de salida resueltas'
+                  : `${rebotesPendientesCount} vacante(s) de salida por definir`}
+              </span>
+              {rebotesPendientesCount > 0 && <span className="underline">Filtrar</span>}
+            </button>
+
+            <button
+              type="button"
+              disabled={trasladosSinFirmaCount === 0 || !onIrATrasladosSinFirma}
+              onClick={() => onIrATrasladosSinFirma?.()}
+              className={`px-2 py-1 rounded-lg border text-left flex items-center justify-between gap-2 transition-colors disabled:cursor-default ${
+                trasladosSinFirmaCount === 0
+                  ? 'bg-white/70 border-emerald-200 text-emerald-800'
+                  : 'bg-white border-amber-300 text-amber-950 hover:bg-amber-100'
+              }`}
+            >
+              <span>
+                {trasladosSinFirmaCount === 0
+                  ? '✓ Firmas de traslados completas'
+                  : `${trasladosSinFirmaCount} traslado(s) sin firma de dirección`}
+              </span>
+              {trasladosSinFirmaCount > 0 && onIrATrasladosSinFirma && (
+                <span className="underline">Ir a Traslados</span>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Lista de Propuestas del Escenario */}
       <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-1">
-        {propuestas.length === 0 ? (
+        {propuestasVisibles.length === 0 ? (
           <p className="text-xs text-slate-400 text-center py-6">
-            Sin propuestas simuladas en este escenario.
+            {propuestas.length === 0
+              ? 'Sin propuestas simuladas en este escenario.'
+              : 'No hay propuestas que coincidan con el filtro del checklist.'}
           </p>
         ) : (
-          propuestas.map(prop => {
+          propuestasVisibles.map(prop => {
             const estOrigen = colegiosByRbd.get(prop.rbdOrigen);
             const estDestino = colegiosByRbd.get(prop.rbdDestino);
             const barraColor =
@@ -550,7 +710,7 @@ export const SimuladorCalcePanel: React.FC<SimuladorCalcePanelProps> = ({
                 {prop.generaRebote && prop.vacanteRebote && (
                   <div className="p-2.5 rounded-xl bg-cyan-50/80 border border-cyan-300 space-y-2">
                     <div className="flex items-center justify-between gap-2 text-[11px] font-black text-cyan-900">
-                      <span>Vacante de Rebote (NN-Rebote)</span>
+                      <span>Vacante de salida en origen</span>
                       <div className="flex items-center gap-1">
                         <span
                           className={`px-1.5 py-0.5 rounded text-[9px] font-black border ${reboteMeta.badgeClass}`}
@@ -607,49 +767,55 @@ export const SimuladorCalcePanel: React.FC<SimuladorCalcePanelProps> = ({
                       </div>
                     )}
 
-                    {/* Selector explícito de cierre de NN-Rebote */}
+                    {/* Cierre guiado en 2 botones claros */}
                     <div className="pt-1.5 border-t border-cyan-200 space-y-1.5">
-                      <label className="block text-[10px] font-black text-cyan-950">
-                        Cierre de Vacante NN-Rebote (Obligatorio antes de consolidar):
-                      </label>
-                      <select
-                        value={estadoReboteActual}
-                        disabled={
-                          !puedeEditarMovilidad ||
-                          escenarioConsolidado ||
-                          Boolean(operacionEnCurso)
-                        }
-                        onChange={e => {
-                          const val = e.target.value;
-                          if (
-                            val === 'CUBIERTA_EN_CADENA' ||
-                            val === 'DERIVADA_A_CONCURSO_GDP'
-                          ) {
+                      <div className="text-[10px] font-black text-cyan-950">
+                        ¿Cómo se cubrirá esta vacante de salida?
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={
+                            !puedeEditarMovilidad ||
+                            escenarioConsolidado ||
+                            Boolean(operacionEnCurso)
+                          }
+                          onClick={() =>
                             onResolverRebote(
                               prop.id,
-                              val,
-                              val === 'CUBIERTA_EN_CADENA'
-                                ? prop.reboteCubiertoPorPropuestaId
-                                : undefined
-                            );
+                              'CUBIERTA_EN_CADENA',
+                              prop.reboteCubiertoPorPropuestaId
+                            )
                           }
-                        }}
-                        className={`w-full px-2 py-1 text-[11px] font-bold rounded-lg border ${
-                          rebotePendiente
-                            ? 'bg-amber-50 border-amber-400 text-amber-950'
-                            : 'bg-white border-cyan-300 text-slate-800'
-                        }`}
-                      >
-                        <option value="PENDIENTE" disabled>
-                          PENDIENTE (Bloquea consolidación)
-                        </option>
-                        <option value="CUBIERTA_EN_CADENA">
-                          CUBIERTA_EN_CADENA (2ª Pasada / Calce Interno)
-                        </option>
-                        <option value="DERIVADA_A_CONCURSO_GDP">
-                          DERIVADA_A_CONCURSO_GDP (Concurso / Reemplazo GDP)
-                        </option>
-                      </select>
+                          className={`px-2 py-1.5 rounded-lg text-[10px] font-bold border transition-colors disabled:opacity-45 ${
+                            estadoReboteActual === 'CUBIERTA_EN_CADENA'
+                              ? 'bg-indigo-600 text-white border-indigo-700'
+                              : 'bg-white hover:bg-indigo-50 text-indigo-900 border-cyan-300'
+                          }`}
+                        >
+                          {estadoReboteActual === 'CUBIERTA_EN_CADENA' ? '✓ ' : ''}
+                          Cubrir en cadena
+                        </button>
+                        <button
+                          type="button"
+                          disabled={
+                            !puedeEditarMovilidad ||
+                            escenarioConsolidado ||
+                            Boolean(operacionEnCurso)
+                          }
+                          onClick={() =>
+                            onResolverRebote(prop.id, 'DERIVADA_A_CONCURSO_GDP', undefined)
+                          }
+                          className={`px-2 py-1.5 rounded-lg text-[10px] font-bold border transition-colors disabled:opacity-45 ${
+                            estadoReboteActual === 'DERIVADA_A_CONCURSO_GDP'
+                              ? 'bg-emerald-600 text-white border-emerald-700'
+                              : 'bg-white hover:bg-emerald-50 text-emerald-900 border-cyan-300'
+                          }`}
+                        >
+                          {estadoReboteActual === 'DERIVADA_A_CONCURSO_GDP' ? '✓ ' : ''}
+                          Enviar a Concurso GDP
+                        </button>
+                      </div>
 
                       {estadoReboteActual === 'CUBIERTA_EN_CADENA' &&
                         propuestas.length > 1 && (
@@ -670,7 +836,7 @@ export const SimuladorCalcePanel: React.FC<SimuladorCalcePanelProps> = ({
                             className="w-full px-2 py-1 text-[10px] font-semibold bg-white border border-cyan-300 rounded-lg text-slate-700"
                           >
                             <option value="">
-                              Vincular propuesta que cubre este rebote (opcional)...
+                              Vincular propuesta que cubre esta vacante (opcional)...
                             </option>
                             {propuestas
                               .filter(other => other.id !== prop.id)
@@ -687,9 +853,7 @@ export const SimuladorCalcePanel: React.FC<SimuladorCalcePanelProps> = ({
                       {rebotePendiente && (
                         <div className="text-[10px] font-bold text-amber-900 flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
-                          <span>
-                            NN-Rebote en PENDIENTE: bloquea la consolidación hasta definir cierre.
-                          </span>
+                          <span>Elige una de las 2 opciones antes de aplicar en nómina.</span>
                         </div>
                       )}
                     </div>

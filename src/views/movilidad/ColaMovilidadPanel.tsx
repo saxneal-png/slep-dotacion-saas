@@ -1,12 +1,16 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Lock,
   Plus,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
+  Sparkles,
   Trash2,
   UserCheck
 } from 'lucide-react';
@@ -16,15 +20,19 @@ import {
   Establecimiento,
   EstamentoAsistente,
   FeatureFlagsMovilidad,
+  PropuestaCalce,
   SolicitudMovilidad
 } from '../../types';
 import {
   AsistenteNoContinuidadItem,
   CAUSALES_EGRESO_OPCIONES,
+  ContradiccionIntraEscuelaItem,
   ETIQUETAS_ESTAMENTO_ASISTENTE,
   ETIQUETAS_FLUJO,
   FLUJO_MOVILIDAD_SECUENCIA,
+  FiltroCalidadContractual,
   OrigenSeleccionado,
+  PreEvaluacionCalceUI,
   RemanenteItem,
   SubTabCol1,
   calcularDesgloseTitularContrata,
@@ -55,6 +63,14 @@ export interface ColaMovilidadPanelProps {
   escuelasDisponibles: Establecimiento[];
   filtroComunaCol1: string;
   onChangeFiltroComunaCol1: (val: string) => void;
+  filtroCalidadCol1: FiltroCalidadContractual;
+  onChangeFiltroCalidadCol1: (val: FiltroCalidadContractual) => void;
+  propuestasPorDocenteId: Map<string, PropuestaCalce[]>;
+  contradiccionesPorFuncionarioId: Map<string, ContradiccionIntraEscuelaItem[]>;
+  vacanteDestinoSeleccionada?: Docente | null;
+  preEvalPorFuncionarioId?: Map<string, PreEvaluacionCalceUI>;
+  puedeCalzarRapido?: boolean;
+  onCalzarDirectoOrigen?: (origen: OrigenSeleccionado) => void;
   colegiosByRbd: Map<string, Establecimiento>;
   docentesById: Map<string, Docente>;
   comunasDisponibles: string[];
@@ -80,6 +96,7 @@ export interface ColaMovilidadPanelProps {
   solicitudesTrasladosFiltradas: SolicitudMovilidad[];
   onAbrirModalTraslado: () => void;
   onAvanzarFlujo: (sol: SolicitudMovilidad) => void;
+  onRetrocederFlujo?: (sol: SolicitudMovilidad) => void;
   onEliminarSolicitud: (sol: SolicitudMovilidad) => void;
   // Remanentes
   remanentesTotalCount: number;
@@ -119,6 +136,14 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
   escuelasDisponibles,
   filtroComunaCol1,
   onChangeFiltroComunaCol1,
+  filtroCalidadCol1,
+  onChangeFiltroCalidadCol1,
+  propuestasPorDocenteId,
+  contradiccionesPorFuncionarioId,
+  vacanteDestinoSeleccionada = null,
+  preEvalPorFuncionarioId,
+  puedeCalzarRapido = false,
+  onCalzarDirectoOrigen,
   colegiosByRbd,
   docentesById,
   comunasDisponibles,
@@ -142,6 +167,7 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
   solicitudesTrasladosFiltradas,
   onAbrirModalTraslado,
   onAvanzarFlujo,
+  onRetrocederFlujo,
   onEliminarSolicitud,
   remanentesTotalCount,
   remanentesFiltrados,
@@ -157,22 +183,280 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
   const [filtroEstamentoAsistente, setFiltroEstamentoAsistente] = useState<
     'TODOS' | EstamentoAsistente
   >('TODOS');
+  const [ocultarYaEnEscenario, setOcultarYaEnEscenario] = useState(false);
+  const [mostrarFormNc, setMostrarFormNc] = useState(false);
+  const [ordenarPorMatchVacante, setOrdenarPorMatchVacante] = useState(true);
 
-  const solicitudesAsistentesVisibles = solicitudesAsistentesFiltradas.filter(
-    s =>
-      filtroEstamentoAsistente === 'TODOS' ||
-      s.categoriaAsistente === filtroEstamentoAsistente
+  const ordenarPorMatch = <T,>(lista: T[], getId: (item: T) => string): T[] => {
+    if (!vacanteDestinoSeleccionada || !preEvalPorFuncionarioId || !ordenarPorMatchVacante) {
+      return lista;
+    }
+    const rank: Record<'VERDE' | 'AMARILLO' | 'ROJO', number> = {
+      VERDE: 0,
+      AMARILLO: 1,
+      ROJO: 2
+    };
+    return [...lista].sort((a, b) => {
+      const ea = preEvalPorFuncionarioId.get(getId(a));
+      const eb = preEvalPorFuncionarioId.get(getId(b));
+      if (!ea && !eb) return 0;
+      if (!ea) return 1;
+      if (!eb) return -1;
+      if (rank[ea.semaforo] !== rank[eb.semaforo]) {
+        return rank[ea.semaforo] - rank[eb.semaforo];
+      }
+      return eb.indiceCompatibilidad - ea.indiceCompatibilidad;
+    });
+  };
+
+  const HITOS_STEPPER_FLUJO = [
+    { id: 'POSTULADO', label: 'Post.' },
+    { id: 'PRE_ASIGNADO', label: 'Pre-asig.' },
+    { id: 'NOTIFICADO_DIRECCION_ORIGEN', label: 'Notif.' },
+    { id: 'ACEPTADO_CON_FIRMA', label: 'Firma' }
+  ] as const;
+
+  const ETIQUETA_ACCION_AVANCE: Partial<Record<SolicitudMovilidad['estadoFlujo'], string>> = {
+    POSTULADO: 'Pre-asignar',
+    PRE_ASIGNADO: 'Notificar Dir.',
+    NOTIFICADO_DIRECCION_ORIGEN: 'Registrar Firma',
+    ACEPTADO_CON_FIRMA: 'Consolidar'
+  };
+
+  const renderStepperFlujo = (sol: SolicitudMovilidad) => {
+    const esTerminalOk =
+      sol.estadoFlujo === 'CONSOLIDADO' || sol.estadoFlujo === 'RESOLUCION_EMITIDA';
+    const idxActual = FLUJO_MOVILIDAD_SECUENCIA.indexOf(sol.estadoFlujo);
+    if (sol.estadoFlujo === 'RECHAZADO') return null;
+    return (
+      <div className="flex items-center gap-1 pt-0.5" aria-label={`Progreso: ${ETIQUETAS_FLUJO[sol.estadoFlujo].label}`}>
+        {HITOS_STEPPER_FLUJO.map((hito, i) => {
+          const completado = esTerminalOk || (idxActual >= 0 && i < idxActual);
+          const actual = !esTerminalOk && idxActual === i;
+          return (
+            <React.Fragment key={hito.id}>
+              <div
+                className={`px-1.5 py-0.5 rounded text-[9px] font-bold leading-none whitespace-nowrap border ${
+                  completado
+                    ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                    : actual
+                    ? 'bg-indigo-600 border-indigo-700 text-white'
+                    : 'bg-slate-50 border-slate-200 text-slate-400'
+                }`}
+              >
+                {completado ? '✓ ' : ''}
+                {hito.label}
+              </div>
+              {i < HITOS_STEPPER_FLUJO.length - 1 && (
+                <div
+                  className={`h-0.5 flex-1 min-w-[6px] rounded ${
+                    completado ? 'bg-emerald-400' : 'bg-slate-200'
+                  }`}
+                />
+              )}
+            </React.Fragment>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const renderBotonesFlujo = (sol: SolicitudMovilidad) => {
+    const idxFlujo = FLUJO_MOVILIDAD_SECUENCIA.indexOf(sol.estadoFlujo);
+    const puedeAvanzar =
+      idxFlujo >= 0 && idxFlujo < FLUJO_MOVILIDAD_SECUENCIA.length - 1;
+    const puedeRetroceder =
+      Boolean(onRetrocederFlujo) && idxFlujo > 0 && idxFlujo <= 3;
+    const sigEstado = puedeAvanzar ? FLUJO_MOVILIDAD_SECUENCIA[idxFlujo + 1] : null;
+    const antEstado = puedeRetroceder ? FLUJO_MOVILIDAD_SECUENCIA[idxFlujo - 1] : null;
+    const labelAvance = ETIQUETA_ACCION_AVANCE[sol.estadoFlujo] || 'Avanzar';
+    return (
+      <>
+        {puedeEditarMovilidad && puedeRetroceder && antEstado && (
+          <button
+            type="button"
+            onClick={() => onRetrocederFlujo?.(sol)}
+            disabled={Boolean(operacionEnCurso)}
+            className="p-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 disabled:opacity-45"
+            title={`Retroceder a ${ETIQUETAS_FLUJO[antEstado].label}`}
+            aria-label={`Retroceder a ${ETIQUETAS_FLUJO[antEstado].label}`}
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+        )}
+        {puedeEditarMovilidad && puedeAvanzar && sigEstado && (
+          <button
+            type="button"
+            onClick={() => onAvanzarFlujo(sol)}
+            disabled={Boolean(operacionEnCurso)}
+            className="flex items-center gap-0.5 px-2 py-1 rounded-lg bg-slate-100 hover:bg-indigo-100 hover:text-indigo-900 text-slate-700 text-[10px] font-bold disabled:opacity-45"
+            title={`Avanzar a ${ETIQUETAS_FLUJO[sigEstado].label}`}
+          >
+            <span>{labelAvance}</span>
+            <ChevronRight className="w-3 h-3" />
+          </button>
+        )}
+      </>
+    );
+  };
+
+  const renderMatchVacante = (funcionarioId: string, origenPayload: OrigenSeleccionado) => {
+    if (!vacanteDestinoSeleccionada || !preEvalPorFuncionarioId) return null;
+    const preEval = preEvalPorFuncionarioId.get(funcionarioId);
+    if (!preEval) return null;
+    return (
+      <div
+        className={`px-2 py-1.5 rounded-lg border text-[10px] space-y-0.5 ${
+          preEval.semaforo === 'VERDE'
+            ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
+            : preEval.semaforo === 'AMARILLO'
+            ? 'bg-amber-50 border-amber-300 text-amber-950'
+            : 'bg-rose-50 border-rose-300 text-rose-950'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0 font-bold">
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                preEval.semaforo === 'VERDE'
+                  ? 'bg-emerald-500'
+                  : preEval.semaforo === 'AMARILLO'
+                  ? 'bg-amber-500'
+                  : 'bg-rose-500'
+              }`}
+            />
+            <span className="tabular-nums shrink-0">{preEval.indiceCompatibilidad}%</span>
+            <span className="truncate font-semibold">{preEval.resumenCorto}</span>
+          </div>
+          {puedeCalzarRapido &&
+            onCalzarDirectoOrigen &&
+            !preEval.bloqueaConsolidacion &&
+            !preEval.yaExisteDuplicadoEnEscenario && (
+              <button
+                type="button"
+                disabled={Boolean(operacionEnCurso)}
+                onClick={() => onCalzarDirectoOrigen(origenPayload)}
+                className="px-2 py-0.5 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-black shrink-0 disabled:opacity-45"
+              >
+                Calzar aquí
+              </button>
+            )}
+        </div>
+        {preEval.motivoBloqueo && (
+          <div className="text-[10px] font-semibold text-rose-800 leading-tight">
+            {preEval.motivoBloqueo}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const estaVisibleEnEscenario = (funcionarioId: string) =>
+    !ocultarYaEnEscenario || !(propuestasPorDocenteId.get(funcionarioId)?.length);
+
+  const hayFiltrosActivos =
+    filtroComunaCol1 !== 'TODAS' ||
+    filtroEscuelaCol1 !== 'TODAS' ||
+    filtroCalidadCol1 !== 'TODAS' ||
+    filtroEstamentoCol1 !== 'TODOS';
+
+  const limpiarTodosFiltros = () => {
+    onChangeFiltroComunaCol1('TODAS');
+    onChangeFiltroEscuelaCol1('TODAS');
+    onChangeFiltroCalidadCol1('TODAS');
+    onChangeFiltroEstamentoCol1('TODOS');
+  };
+
+  const renderBadgesEstadoYAlerta = (funcionarioId: string) => {
+    const propsDoc = propuestasPorDocenteId.get(funcionarioId) || [];
+    const alertas = contradiccionesPorFuncionarioId.get(funcionarioId) || [];
+    if (propsDoc.length === 0 && alertas.length === 0) return null;
+
+    return (
+      <div className="space-y-1">
+        {propsDoc.map(p => {
+          const destino = colegiosByRbd.get(p.rbdDestino)?.nombre || p.rbdDestino;
+          const aplicada = p.estado === 'CONSOLIDADA';
+          return (
+            <div
+              key={p.id}
+              className={`px-2 py-1 rounded-lg border text-[10px] font-bold flex items-center gap-1.5 ${
+                aplicada
+                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                  : 'bg-indigo-50 border-indigo-200 text-indigo-900'
+              }`}
+            >
+              <CheckCircle2 className={`w-3 h-3 shrink-0 ${aplicada ? 'text-emerald-600' : 'text-indigo-600'}`} />
+              <span className="truncate">
+                {aplicada ? 'Aplicado' : 'En borrador'} → {destino}
+              </span>
+            </div>
+          );
+        })}
+        {alertas.length > 0 && (
+          <div
+            className="px-2 py-1 rounded-lg bg-amber-50 border border-amber-300 text-[10px] font-bold text-amber-950 flex items-start gap-1.5"
+            title={alertas
+              .map(a => `${a.vacanteTitulo} (${a.vacanteHoras}h): ${a.motivoCoincidencia}`)
+              .join('\n')}
+          >
+            <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0 mt-0.5" />
+            <span className="leading-tight">
+              Su escuela pide:{' '}
+              {alertas
+                .slice(0, 2)
+                .map(a => `${a.vacanteTitulo} (${a.vacanteHoras}h)`)
+                .join(' · ')}
+              {alertas.length > 2 ? ` (+${alertas.length - 2})` : ''}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const solicitudesNcVisibles = ordenarPorMatch(
+    solicitudesNoContinuidadFiltradas.filter(s => estaVisibleEnEscenario(s.docenteId)),
+    s => s.docenteId
+  );
+  const docentesNcPendVisibles = ordenarPorMatch(
+    docentesNoContinuidadPendientesFiltrados.filter(d => estaVisibleEnEscenario(d.id)),
+    d => d.id
+  );
+  const solicitudesTrasladosVisibles = ordenarPorMatch(
+    solicitudesTrasladosFiltradas.filter(s => estaVisibleEnEscenario(s.docenteId)),
+    s => s.docenteId
+  );
+  const remanentesVisibles = ordenarPorMatch(
+    remanentesFiltrados.filter(item => estaVisibleEnEscenario(item.docente.id)),
+    item => item.docente.id
   );
 
-  const asistentesPendientesVisibles = asistentesNoContinuidadPendientes.filter(
-    item =>
-      filtroEstamentoAsistente === 'TODOS' ||
-      item.asistente.estamento === filtroEstamentoAsistente
+  const solicitudesAsistentesVisibles = ordenarPorMatch(
+    solicitudesAsistentesFiltradas.filter(
+      s =>
+        (filtroEstamentoAsistente === 'TODOS' ||
+          s.categoriaAsistente === filtroEstamentoAsistente) &&
+        estaVisibleEnEscenario(s.docenteId)
+    ),
+    s => s.docenteId
+  );
+
+  const asistentesPendientesVisibles = ordenarPorMatch(
+    asistentesNoContinuidadPendientes.filter(
+      item =>
+        (filtroEstamentoAsistente === 'TODOS' ||
+          item.asistente.estamento === filtroEstamentoAsistente) &&
+        estaVisibleEnEscenario(item.asistente.id)
+    ),
+    item => item.asistente.id
   );
 
   const totalAsistentesTab =
-    solicitudesAsistentesFiltradas.length +
-    asistentesNoContinuidadPendientes.length;
+    solicitudesAsistentesVisibles.length +
+    asistentesPendientesVisibles.length;
+
+  const totalYaEnEscenario = propuestasPorDocenteId.size;
 
   return (
     <section className="xl:col-span-4 card-elevated p-4 space-y-3">
@@ -184,84 +468,120 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
         {cargando && <RefreshCw className="w-3.5 h-3.5 text-slate-400 animate-spin" />}
       </div>
 
-      {/* Filtro Transversal por Comuna */}
-      <div className="flex items-center gap-2">
-        <select
-          value={filtroComunaCol1}
-          onChange={e => onChangeFiltroComunaCol1(e.target.value)}
-          className="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] font-semibold bg-slate-50 border border-slate-300 rounded-xl"
-          title="Filtrar cola por comuna de la escuela de origen"
-        >
-          <option value="TODAS">Comuna: Todas</option>
-          {comunasDisponibles.map(c => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        {filtroComunaCol1 !== 'TODAS' && (
-          <button
-            type="button"
-            onClick={() => onChangeFiltroComunaCol1('TODAS')}
-            className="px-2 py-1 text-[10px] font-bold text-slate-600 hover:text-slate-900 bg-slate-100 rounded-lg"
+      {/* Filtros Transversales Compactos (2x2) */}
+      <div className="space-y-2">
+        <div className="grid grid-cols-2 gap-1.5">
+          <select
+            aria-label="Filtrar cola por comuna"
+            value={filtroComunaCol1}
+            onChange={e => onChangeFiltroComunaCol1(e.target.value)}
+            className="w-full min-w-0 px-2 py-1.5 text-[11px] font-semibold bg-slate-50 border border-slate-300 rounded-xl"
+            title="Filtrar cola por comuna de la escuela de origen"
           >
-            Limpiar
-          </button>
-        )}
+            <option value="TODAS">Comuna: Todas</option>
+            {comunasDisponibles.map(c => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtrar cola por escuela"
+            value={filtroEscuelaCol1}
+            onChange={e => onChangeFiltroEscuelaCol1(e.target.value)}
+            className="w-full min-w-0 px-2 py-1.5 text-[11px] font-semibold bg-slate-50 border border-slate-300 rounded-xl"
+            title="Filtrar cola por escuela de origen"
+          >
+            <option value="TODAS">Escuela: Todas</option>
+            {escuelasDisponibles.map(c => (
+              <option key={c.rbd} value={c.rbd}>
+                {c.nombre} ({c.rbd})
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtrar cola por calidad contractual"
+            value={filtroCalidadCol1}
+            onChange={e => onChangeFiltroCalidadCol1(e.target.value as FiltroCalidadContractual)}
+            className="w-full min-w-0 px-2 py-1.5 text-[11px] font-semibold bg-slate-50 border border-slate-300 rounded-xl"
+            title="Filtrar por calidad contractual (Titulares / Indefinidos primero, luego Contrata / Plazo Fijo)"
+          >
+            <option value="TODAS">Calidad: Todas</option>
+            <option value="TITULAR_O_MIXTO">Titulares / Indef. (incl. mixtos)</option>
+            <option value="SOLO_TITULAR">Solo Titular / Indefinido</option>
+            <option value="MIXTO">Mixto (Titular + Contrata)</option>
+            <option value="SOLO_CONTRATA">Solo Contrata / Plazo Fijo</option>
+            <option value="REEMPLAZANTE">Reemplazante</option>
+          </select>
+
+          <select
+            aria-label="Filtrar cola por estamento"
+            value={filtroEstamentoCol1}
+            onChange={e => onChangeFiltroEstamentoCol1(e.target.value)}
+            className="w-full min-w-0 px-2 py-1.5 text-[11px] font-semibold bg-slate-50 border border-slate-300 rounded-xl"
+            title="Filtrar cola por estamento (Docente Aula, Diferencial, Educadora de Párvulos, etc.)"
+          >
+            <option value="TODOS">Estamento: Todos</option>
+            <option value="DOCENTE_AULA">Docente de Aula</option>
+            <option value="DOCENTE_DIFERENCIAL">Docente Diferencial (PIE)</option>
+            <option value="EDUCADORA_PARVULO">Educadora de Párvulos</option>
+            <option value="PROFESIONAL_PAE">Profesional PAE</option>
+            <option value="DIRECTIVO_UTP">Directivo / UTP</option>
+            <option value="OTRO">Otros Estamentos</option>
+          </select>
+        </div>
+
+        <div className="flex items-center justify-between gap-2 text-[10px]">
+          <label className="inline-flex items-center gap-1.5 font-semibold text-slate-600 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={ocultarYaEnEscenario}
+              onChange={e => setOcultarYaEnEscenario(e.target.checked)}
+              className="w-3.5 h-3.5 rounded accent-indigo-600"
+            />
+            <span>
+              Ocultar ya en escenario{totalYaEnEscenario > 0 ? ` (${totalYaEnEscenario})` : ''}
+            </span>
+          </label>
+          {hayFiltrosActivos && (
+            <button
+              type="button"
+              onClick={limpiarTodosFiltros}
+              className="px-2 py-0.5 font-bold text-slate-600 hover:text-slate-900 bg-slate-100 rounded-lg"
+            >
+              Limpiar filtros
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Filtro Transversal por Escuela */}
-      <div className="flex items-center gap-2">
-        <select
-          value={filtroEscuelaCol1}
-          onChange={e => onChangeFiltroEscuelaCol1(e.target.value)}
-          className="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] font-semibold bg-slate-50 border border-slate-300 rounded-xl"
-          title="Filtrar cola por escuela de origen"
-        >
-          <option value="TODAS">Escuela: Todas</option>
-          {escuelasDisponibles.map(c => (
-            <option key={c.rbd} value={c.rbd}>
-              {c.nombre} ({c.rbd})
-            </option>
-          ))}
-        </select>
-        {filtroEscuelaCol1 !== 'TODAS' && (
+      {/* Banner Match Inteligente Inverso cuando hay Vacante Seleccionada */}
+      {vacanteDestinoSeleccionada && preEvalPorFuncionarioId && (
+        <div className="px-2.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-1.5 min-w-0 font-bold text-indigo-950">
+            <Sparkles className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            <span className="truncate">
+              Match para:{' '}
+              {vacanteDestinoSeleccionada.asignaturaPrincipal ||
+                `${vacanteDestinoSeleccionada.nombres} ${vacanteDestinoSeleccionada.apellidos}`}{' '}
+              ({vacanteDestinoSeleccionada.horasContrato}h)
+            </span>
+          </div>
           <button
             type="button"
-            onClick={() => onChangeFiltroEscuelaCol1('TODAS')}
-            className="px-2 py-1 text-[10px] font-bold text-slate-600 hover:text-slate-900 bg-slate-100 rounded-lg"
+            onClick={() => setOrdenarPorMatchVacante(v => !v)}
+            className={`px-2 py-0.5 rounded-lg text-[10px] font-bold border shrink-0 transition-colors ${
+              ordenarPorMatchVacante
+                ? 'bg-indigo-600 text-white border-indigo-700'
+                : 'bg-white text-indigo-800 border-indigo-300 hover:bg-indigo-100'
+            }`}
           >
-            Limpiar
+            {ordenarPorMatchVacante ? 'Ordenado por calce' : 'Orden normal'}
           </button>
-        )}
-      </div>
-
-      {/* Filtro Transversal por Estamento */}
-      <div className="flex items-center gap-2">
-        <select
-          value={filtroEstamentoCol1}
-          onChange={e => onChangeFiltroEstamentoCol1(e.target.value)}
-          className="flex-1 px-2.5 py-1.5 text-[11px] font-semibold bg-slate-50 border border-slate-300 rounded-xl"
-          title="Filtrar cola por estamento (Docente Aula, Diferencial, Educadora de Párvulos, etc.)"
-        >
-          <option value="TODOS">Estamento: Todos</option>
-          <option value="DOCENTE_AULA">Docente de Aula</option>
-          <option value="DOCENTE_DIFERENCIAL">Docente Diferencial (PIE)</option>
-          <option value="EDUCADORA_PARVULO">Educadora de Párvulos</option>
-          <option value="PROFESIONAL_PAE">Profesional PAE</option>
-          <option value="DIRECTIVO_UTP">Directivo / Técnico-Pedagógico (UTP)</option>
-          <option value="OTRO">Otros Estamentos</option>
-        </select>
-        {filtroEstamentoCol1 !== 'TODOS' && (
-          <button
-            type="button"
-            onClick={() => onChangeFiltroEstamentoCol1('TODOS')}
-            className="px-2 py-1 text-[10px] font-bold text-slate-600 hover:text-slate-900 bg-slate-100 rounded-lg"
-          >
-            Limpiar
-          </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Sub-pestañas */}
       <div className="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
@@ -276,8 +596,7 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
             }`}
           >
             No Continuidad (
-            {solicitudesNoContinuidadFiltradas.length +
-              docentesNoContinuidadPendientesFiltrados.length}
+            {solicitudesNcVisibles.length + docentesNcPendVisibles.length}
             )
           </button>
         )}
@@ -292,7 +611,7 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Traslados ({solicitudesTrasladosFiltradas.length})
+            Traslados ({solicitudesTrasladosVisibles.length})
           </button>
         )}
 
@@ -305,7 +624,7 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          Remanentes ({remanentesFiltrados.length})
+          Remanentes ({remanentesVisibles.length})
         </button>
 
         <button
@@ -351,97 +670,116 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
           </div>
 
           {puedeEditarMovilidad && (
-            <form
-              onSubmit={onCrearNoContinuidad}
-              className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
-            >
-              <div className="text-[11px] font-bold text-slate-700">
-                Ingreso Rápido Titular Sin Continuidad
-              </div>
-              <input
-                type="text"
-                value={busquedaTitularNc}
-                onChange={e => onChangeBusquedaTitularNc(e.target.value)}
-                placeholder="Buscar docente sin continuidad por nombre, RUN o escuela..."
-                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
-              />
-              <select
-                value={docenteNcId}
-                onChange={e => onChangeDocenteNcId(e.target.value)}
-                required
-                className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
-              >
-                <option value="">
-                  {titularesDisponiblesNc.length > 0
-                    ? `Selecciona docente (${titularesDisponiblesNc.length} disponibles)...`
-                    : 'Sin docentes con marca GDP de No Continuidad'}
-                </option>
-                {titularesDisponiblesNc.map(d => {
-                  const desg = calcularDesgloseTitularContrata(d);
-                  return (
-                    <option key={d.id} value={d.id}>
-                      {d.nombres} {d.apellidos} ({d.run}) —{' '}
-                      {etiquetaEstamentoDocente(d.estamento).label} ·{' '}
-                      {desg.horasTitulares}h Tit. + {desg.horasContrata}h Cont. ·{' '}
-                      {colegiosByRbd.get(d.rbd)?.nombre || d.rbd}
-                    </option>
-                  );
-                })}
-              </select>
-              <label className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={incluirTitularesSinMarcaGdp}
-                  onChange={e => {
-                    onChangeIncluirTitularesSinMarcaGdp(e.target.checked);
-                    onChangeDocenteNcId('');
-                  }}
-                  className="w-3.5 h-3.5 accent-rose-600"
-                />
-                <span>
-                  Incluir titulares sin marca GDP de No Continuidad (excepción)
-                </span>
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
-                  value={comunaDestNc}
-                  onChange={e => onChangeComunaDestNc(e.target.value)}
-                  className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
-                >
-                  <option value="">Comuna destino (cualquiera)</option>
-                  {comunasDisponibles.map(c => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={fundamentoNc}
-                  onChange={e => onChangeFundamentoNc(e.target.value)}
-                  placeholder="Motivo / fusión / reducción"
-                  className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
-                />
-              </div>
+            <div className="space-y-2">
               <button
-                type="submit"
-                disabled={!docenteNcId || Boolean(operacionEnCurso)}
-                className="w-full py-1.5 px-3 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
+                type="button"
+                onClick={() => setMostrarFormNc(v => !v)}
+                className="w-full flex items-center justify-between gap-2 py-2 px-3 bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-200 rounded-xl text-xs font-bold transition-colors"
               >
-                Agregar a Cola Art. 42
+                <span className="inline-flex items-center gap-1.5">
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Ingresar titular manualmente</span>
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 transition-transform ${
+                    mostrarFormNc ? 'rotate-180' : ''
+                  }`}
+                />
               </button>
-            </form>
+              {mostrarFormNc && (
+                <form
+                  onSubmit={onCrearNoContinuidad}
+                  className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2"
+                >
+                  <div className="text-[11px] font-bold text-slate-700">
+                    Ingreso Rápido Titular Sin Continuidad
+                  </div>
+                  <input
+                    type="text"
+                    value={busquedaTitularNc}
+                    onChange={e => onChangeBusquedaTitularNc(e.target.value)}
+                    placeholder="Buscar docente sin continuidad por nombre, RUN o escuela..."
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                  />
+                  <select
+                    value={docenteNcId}
+                    onChange={e => onChangeDocenteNcId(e.target.value)}
+                    required
+                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                  >
+                    <option value="">
+                      {titularesDisponiblesNc.length > 0
+                        ? `Selecciona docente (${titularesDisponiblesNc.length} disponibles)...`
+                        : 'Sin docentes con marca GDP de No Continuidad'}
+                    </option>
+                    {titularesDisponiblesNc.map(d => {
+                      const desg = calcularDesgloseTitularContrata(d);
+                      return (
+                        <option key={d.id} value={d.id}>
+                          {d.nombres} {d.apellidos} ({d.run}) —{' '}
+                          {etiquetaEstamentoDocente(d.estamento).label} ·{' '}
+                          {desg.horasTitulares}h Tit. + {desg.horasContrata}h Cont. ·{' '}
+                          {colegiosByRbd.get(d.rbd)?.nombre || d.rbd}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <label className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={incluirTitularesSinMarcaGdp}
+                      onChange={e => {
+                        onChangeIncluirTitularesSinMarcaGdp(e.target.checked);
+                        onChangeDocenteNcId('');
+                      }}
+                      className="w-3.5 h-3.5 accent-rose-600"
+                    />
+                    <span>
+                      Incluir titulares sin marca GDP de No Continuidad (excepción)
+                    </span>
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select
+                      value={comunaDestNc}
+                      onChange={e => onChangeComunaDestNc(e.target.value)}
+                      className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                    >
+                      <option value="">Comuna destino (cualquiera)</option>
+                      {comunasDisponibles.map(c => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={fundamentoNc}
+                      onChange={e => onChangeFundamentoNc(e.target.value)}
+                      placeholder="Motivo / fusión / reducción"
+                      className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={!docenteNcId || Boolean(operacionEnCurso)}
+                    className="w-full py-1.5 px-3 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-lg transition-colors disabled:opacity-50"
+                  >
+                    Agregar a Cola Art. 42
+                  </button>
+                </form>
+              )}
+            </div>
           )}
 
           <div className="space-y-2 max-h-[540px] overflow-y-auto pr-1">
-            {solicitudesNoContinuidadFiltradas.length === 0 &&
-            docentesNoContinuidadPendientesFiltrados.length === 0 ? (
+            {solicitudesNcVisibles.length === 0 &&
+            docentesNcPendVisibles.length === 0 ? (
               <p className="text-xs text-slate-400 text-center py-6">
                 No hay docentes en cola ni con propuesta GDP de No Continuidad para los filtros actuales ({periodoActivo}).
               </p>
             ) : (
               <>
-                {solicitudesNoContinuidadFiltradas.map(sol => {
+                {solicitudesNcVisibles.map(sol => {
                   const seleccionado =
                     origenSeleccionado?.solicitudMovilidadId === sol.id;
                   const badgeFlujo = ETIQUETAS_FLUJO[sol.estadoFlujo];
@@ -515,6 +853,26 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
                         )}
                       </div>
 
+                      {renderStepperFlujo(sol)}
+
+                      {renderMatchVacante(sol.docenteId, {
+                        docenteId: sol.docenteId,
+                        solicitudMovilidadId: sol.id,
+                        nombreDocente: sol.nombreDocente,
+                        runDocente: sol.runDocente,
+                        rbdOrigen: sol.rbdOrigen,
+                        carrilLabel: 'No Continuidad Art. 42',
+                        horas: sol.horasDisponiblesMover,
+                        calidadJuridica: sol.calidadJuridica,
+                        asignatura: sol.asignaturaPrincipal,
+                        aplicaArticulo69: sol.aplicaArticulo69,
+                        estamentoPersonal: 'DOCENTE',
+                        horasTitulares: desglose.horasTitulares,
+                        horasContrata: desglose.horasContrata
+                      })}
+
+                      {renderBadgesEstadoYAlerta(sol.docenteId)}
+
                       {sol.fundamento && (
                         <p className="text-[10px] text-slate-600 line-clamp-2">
                           {puedeVerDatosSensiblesMovilidad(
@@ -559,17 +917,7 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
                         </button>
 
                         <div className="flex items-center gap-1">
-                          {puedeEditarMovilidad && puedeAvanzar && (
-                            <button
-                              type="button"
-                              onClick={() => onAvanzarFlujo(sol)}
-                              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold"
-                              title="Avanzar siguiente etapa de flujo"
-                            >
-                              <span>Avanzar</span>
-                              <ChevronRight className="w-3 h-3" />
-                            </button>
-                          )}
+                          {renderBotonesFlujo(sol)}
                           {puedeEliminarMovilidad &&
                             sol.estadoFlujo !== 'CONSOLIDADO' &&
                             sol.estadoFlujo !== 'RESOLUCION_EMITIDA' && (
@@ -588,7 +936,7 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
                   );
                 })}
 
-                {docentesNoContinuidadPendientesFiltrados.map(doc => {
+                {docentesNcPendVisibles.map(doc => {
                   const seleccionado =
                     !origenSeleccionado?.solicitudMovilidadId &&
                     origenSeleccionado?.docenteId === doc.id;
@@ -642,6 +990,23 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
                           </span>
                         )}
                       </div>
+
+                      {renderMatchVacante(doc.id, {
+                        docenteId: doc.id,
+                        nombreDocente: `${doc.nombres} ${doc.apellidos}`.trim(),
+                        runDocente: doc.run,
+                        rbdOrigen: doc.rbd,
+                        carrilLabel: 'No Continuidad (Propuesta GDP)',
+                        horas: doc.horasContrato,
+                        calidadJuridica: doc.calidadJuridica,
+                        asignatura: doc.asignaturaPrincipal,
+                        aplicaArticulo69: doc.aplicaArticulo69,
+                        estamentoPersonal: 'DOCENTE',
+                        horasTitulares: desglose.horasTitulares,
+                        horasContrata: desglose.horasContrata
+                      })}
+
+                      {renderBadgesEstadoYAlerta(doc.id)}
 
                       {razonGdp && (
                         <p className="text-[10px] text-slate-600 line-clamp-2">
@@ -712,12 +1077,12 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
           )}
 
           <div className="space-y-2 max-h-[560px] overflow-y-auto pr-1">
-            {solicitudesTrasladosFiltradas.length === 0 ? (
+            {solicitudesTrasladosVisibles.length === 0 ? (
               <p className="text-xs text-slate-400 text-center py-6">
                 No existen solicitudes de traslado voluntario para el filtro actual.
               </p>
             ) : (
-              solicitudesTrasladosFiltradas.map(sol => {
+              solicitudesTrasladosVisibles.map(sol => {
                 const seleccionado =
                   origenSeleccionado?.solicitudMovilidadId === sol.id;
                 const badgeFlujo = ETIQUETAS_FLUJO[sol.estadoFlujo];
@@ -782,6 +1147,24 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
                         </span>
                       )}
                     </div>
+
+                    {renderStepperFlujo(sol)}
+
+                    {renderMatchVacante(sol.docenteId, {
+                      docenteId: sol.docenteId,
+                      solicitudMovilidadId: sol.id,
+                      nombreDocente: sol.nombreDocente,
+                      runDocente: sol.runDocente,
+                      rbdOrigen: sol.rbdOrigen,
+                      carrilLabel: 'Traslado Voluntario',
+                      horas: sol.horasDisponiblesMover,
+                      calidadJuridica: sol.calidadJuridica,
+                      asignatura: sol.asignaturaPrincipal,
+                      aplicaArticulo69: sol.aplicaArticulo69,
+                      estamentoPersonal: 'DOCENTE'
+                    })}
+
+                    {renderBadgesEstadoYAlerta(sol.docenteId)}
 
                     {faltaFirmaOrigen && (
                       <div className="px-2 py-1 rounded-lg bg-amber-100/80 border border-amber-300 text-[10px] font-bold text-amber-950 flex items-center justify-between gap-2">
@@ -852,21 +1235,7 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
                       </button>
 
                       <div className="flex items-center gap-1">
-                        {puedeEditarMovilidad && puedeAvanzar && (
-                          <button
-                            type="button"
-                            onClick={() => onAvanzarFlujo(sol)}
-                            className="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold"
-                            title={`Avanzar a ${
-                              ETIQUETAS_FLUJO[
-                                FLUJO_MOVILIDAD_SECUENCIA[idxFlujo + 1]
-                              ].label
-                            }`}
-                          >
-                            <span>Avanzar</span>
-                            <ChevronRight className="w-3 h-3" />
-                          </button>
-                        )}
+                        {renderBotonesFlujo(sol)}
                         {puedeEliminarMovilidad &&
                           sol.estadoFlujo !== 'CONSOLIDADO' &&
                           sol.estadoFlujo !== 'RESOLUCION_EMITIDA' && (
@@ -926,12 +1295,12 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
           </div>
 
           <div className="space-y-2 max-h-[560px] overflow-y-auto pr-1">
-            {remanentesFiltrados.length === 0 ? (
+            {remanentesVisibles.length === 0 ? (
               <p className="text-xs text-slate-400 text-center py-6">
                 No se detectaron docentes titulares con horas lectivas subutilizadas para el tipo seleccionado.
               </p>
             ) : (
-              remanentesFiltrados.map(item => {
+              remanentesVisibles.map(item => {
                 const seleccionado =
                   !origenSeleccionado?.solicitudMovilidadId &&
                   origenSeleccionado?.docenteId === item.docente.id;
@@ -979,6 +1348,19 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
                         </span>
                       )}
                     </div>
+                    {renderMatchVacante(item.docente.id, {
+                      docenteId: item.docente.id,
+                      nombreDocente: `${item.docente.nombres} ${item.docente.apellidos}`.trim(),
+                      runDocente: item.docente.run,
+                      rbdOrigen: item.docente.rbd,
+                      carrilLabel: 'Horas Remanentes',
+                      horas: item.horasRemanentes,
+                      calidadJuridica: item.docente.calidadJuridica,
+                      asignatura: item.docente.asignaturaPrincipal,
+                      aplicaArticulo69: item.docente.aplicaArticulo69,
+                      estamentoPersonal: 'DOCENTE'
+                    })}
+                    {renderBadgesEstadoYAlerta(item.docente.id)}
                     <button
                       type="button"
                       onClick={() =>
@@ -1115,6 +1497,26 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
                         </span>
                       </div>
 
+                      {renderStepperFlujo(sol)}
+
+                      {renderMatchVacante(sol.docenteId, {
+                        docenteId: sol.docenteId,
+                        solicitudMovilidadId: sol.id,
+                        nombreDocente: sol.nombreDocente,
+                        runDocente: sol.runDocente,
+                        rbdOrigen: sol.rbdOrigen,
+                        carrilLabel: `AA.EE. Indefinido (${estCat})`,
+                        horas: sol.horasDisponiblesMover,
+                        calidadJuridica: 'INDEFINIDO',
+                        asignatura: sol.asignaturaPrincipal,
+                        estamentoPersonal: 'ASISTENTE',
+                        categoriaAsistente: estCat,
+                        horasTitulares: hrsIndef,
+                        horasContrata: hrsPf
+                      })}
+
+                      {renderBadgesEstadoYAlerta(sol.docenteId)}
+
                       {sol.fundamento && (
                         <p className="text-[10px] text-slate-600 line-clamp-2">
                           {puedeVerDatosSensiblesMovilidad(
@@ -1159,16 +1561,7 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
                         </button>
 
                         <div className="flex items-center gap-1">
-                          {puedeEditarMovilidad && puedeAvanzar && (
-                            <button
-                              type="button"
-                              onClick={() => onAvanzarFlujo(sol)}
-                              className="flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[10px] font-bold"
-                            >
-                              <span>Avanzar</span>
-                              <ChevronRight className="w-3 h-3" />
-                            </button>
-                          )}
+                          {renderBotonesFlujo(sol)}
                           {puedeEliminarMovilidad &&
                             sol.estadoFlujo !== 'CONSOLIDADO' &&
                             sol.estadoFlujo !== 'RESOLUCION_EMITIDA' && (
@@ -1236,6 +1629,23 @@ export const ColaMovilidadPanel: React.FC<ColaMovilidadPanelProps> = ({
                           </span>
                         )}
                       </div>
+
+                      {renderMatchVacante(a.id, {
+                        docenteId: a.id,
+                        nombreDocente: `${a.nombres} ${a.apellidos}`.trim(),
+                        runDocente: a.run,
+                        rbdOrigen: a.rbd,
+                        carrilLabel: `AA.EE. Indefinido (${a.estamento})`,
+                        horas: a.horasContrato,
+                        calidadJuridica: 'INDEFINIDO',
+                        asignatura: a.cargoFuncion || a.estamento,
+                        estamentoPersonal: 'ASISTENTE',
+                        categoriaAsistente: a.estamento,
+                        horasTitulares: item.horasIndefinidas,
+                        horasContrata: item.horasPlazoFijo
+                      })}
+
+                      {renderBadgesEstadoYAlerta(a.id)}
 
                       {item.razonGdp && (
                         <p className="text-[10px] text-slate-600 line-clamp-2">
