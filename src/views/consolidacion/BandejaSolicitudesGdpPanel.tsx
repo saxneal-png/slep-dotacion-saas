@@ -82,6 +82,7 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
   const [filtroComuna, setFiltroComuna] = useState('TODAS');
   const [filtroEstamento, setFiltroEstamento] = useState<'TODOS' | 'DOCENTE' | 'ASISTENTE'>('TODOS');
   const [filtroCalidad, setFiltroCalidad] = useState<string>('TODAS');
+  const [filtroEfecto, setFiltroEfecto] = useState<'TODOS' | 'EFECTIVA' | 'NO_EFECTIVA' | 'SIN_FICHA'>('TODOS');
   const [feedback, setFeedback] = useState<{ tipo: 'success' | 'error'; texto: string } | null>(null);
   const [procesandoId, setProcesandoId] = useState<string | null>(null);
 
@@ -189,13 +190,30 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
       }
       const comuna = s.comuna || colegiosByRbd.get(s.rbd)?.comuna || '';
       if (filtroComuna !== 'TODAS' && comuna !== filtroComuna) return false;
+      if (filtroEfecto !== 'TODOS') {
+        const afectaHoras =
+          s.tipoMovimiento === 'AUMENTO_HORAS' ||
+          s.tipoMovimiento === 'DISMINUCION_HORAS' ||
+          s.tipoMovimiento === 'CONTRATO_NUEVO';
+        if (!afectaHoras) return false;
+        const tieneNomina = horasNominaPorId.has(s.funcionarioId);
+        if (filtroEfecto === 'SIN_FICHA') {
+          if (tieneNomina) return false;
+        } else {
+          if (!tieneNomina) return false;
+          const horasActuales = Number(horasNominaPorId.get(s.funcionarioId) || 0);
+          const esEfectiva = Math.abs(horasActuales - Number(s.horasSolicitadas || 0)) < 0.01;
+          if (filtroEfecto === 'EFECTIVA' && !esEfectiva) return false;
+          if (filtroEfecto === 'NO_EFECTIVA' && esEfectiva) return false;
+        }
+      }
       if (!q) return true;
       const nombreEst = s.nombreEstablecimiento || colegiosByRbd.get(s.rbd)?.nombre || '';
       return `${s.nombreFuncionario} ${s.runFuncionario} ${s.rbd} ${nombreEst} ${s.justificacionEscuela} ${s.cargoOAsignatura || ''} ${s.calidadJuridica || ''}`
         .toLowerCase()
         .includes(q);
     });
-  }, [solicitudes, filtroTipo, filtroEstamento, filtroCalidad, filtroEstado, filtroComuna, busqueda, colegiosByRbd]);
+  }, [solicitudes, filtroTipo, filtroEstamento, filtroCalidad, filtroEstado, filtroComuna, filtroEfecto, horasNominaPorId, busqueda, colegiosByRbd]);
 
   const resumenHoras = useMemo(() => {
     let aumentoHoras = 0;
@@ -265,6 +283,7 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
     filtroEstamento !== 'TODOS' ||
     filtroCalidad !== 'TODAS' ||
     filtroComuna !== 'TODAS' ||
+    filtroEfecto !== 'TODOS' ||
     filtroEstado !== 'ABIERTAS' ||
     busqueda.trim() !== '';
 
@@ -274,6 +293,7 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
     setFiltroEstamento('TODOS');
     setFiltroCalidad('TODAS');
     setFiltroComuna('TODAS');
+    setFiltroEfecto('TODOS');
     setFiltroEstado('ABIERTAS');
   };
 
@@ -522,7 +542,7 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
             <input
@@ -603,6 +623,18 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
               </option>
             ))}
           </select>
+
+          <select
+            value={filtroEfecto}
+            onChange={e => setFiltroEfecto(e.target.value as 'TODOS' | 'EFECTIVA' | 'NO_EFECTIVA' | 'SIN_FICHA')}
+            className="px-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white font-semibold"
+            title="Filtra según si el ajuste horario ya fue aplicado en la nómina de la escuela (y ya impacta Estadísticas)."
+          >
+            <option value="TODOS">Efecto: Todos</option>
+            <option value="NO_EFECTIVA">No ajustadas en escuela</option>
+            <option value="EFECTIVA">Ya efectivas en estadística</option>
+            <option value="SIN_FICHA">Sin ficha en nómina</option>
+          </select>
         </div>
 
         {/* Tabla */}
@@ -614,6 +646,7 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
                 <th className="p-3">Funcionario</th>
                 <th className="p-3">Tipo Solicitud</th>
                 <th className="p-3 text-center">Variación Horaria</th>
+                <th className="p-3">Origen / Estadística</th>
                 <th className="p-3">Justificación / Observaciones</th>
                 <th className="p-3">Estado</th>
                 <th className="p-3 text-right">Acciones</th>
@@ -622,7 +655,7 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
             <tbody className="divide-y divide-slate-100">
               {filtradas.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-8 text-center text-slate-400 text-xs">
+                  <td colSpan={8} className="p-8 text-center text-slate-400 text-xs">
                     {cargando
                       ? 'Cargando solicitudes...'
                       : 'No hay solicitudes que coincidan con los filtros seleccionados.'}
@@ -706,6 +739,71 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
                               )}
                           </div>
                         )}
+                      </td>
+
+                      <td className="p-3">
+                        {(() => {
+                          const afectaHoras =
+                            sol.tipoMovimiento === 'AUMENTO_HORAS' ||
+                            sol.tipoMovimiento === 'DISMINUCION_HORAS' ||
+                            sol.tipoMovimiento === 'CONTRATO_NUEVO';
+                          const tieneNomina = horasNominaPorId.has(sol.funcionarioId);
+                          const horasActuales = tieneNomina ? Number(horasNominaPorId.get(sol.funcionarioId) || 0) : null;
+                          const efectivaEnEstadistica =
+                            afectaHoras &&
+                            horasActuales !== null &&
+                            Math.abs(horasActuales - Number(sol.horasSolicitadas || 0)) < 0.01;
+                          const fechaCorta = sol.createdAt
+                            ? new Date(sol.createdAt).toLocaleDateString('es-CL', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                year: 'numeric'
+                              })
+                            : '';
+
+                          return (
+                            <div className="space-y-1">
+                              {afectaHoras ? (
+                                !tieneNomina ? (
+                                  <span
+                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[9px] font-bold text-slate-600"
+                                    title="No se encontró la ficha actual en la nómina cargada."
+                                  >
+                                    Sin ficha en nómina
+                                  </span>
+                                ) : efectivaEnEstadistica ? (
+                                  <span
+                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[9px] font-bold text-emerald-800"
+                                    title={`La nómina escolar ya marca ${horasActuales}h, por lo que este cambio ya impacta los totales de Estadísticas.`}
+                                  >
+                                    ✓ Efectiva en estadística ({horasActuales}h)
+                                  </span>
+                                ) : (
+                                  <span
+                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[9px] font-bold text-amber-800"
+                                    title={`La nómina escolar mantiene ${horasActuales}h (distinto a las ${sol.horasSolicitadas}h solicitadas).`}
+                                  >
+                                    Aún no efectiva ({horasActuales}h)
+                                  </span>
+                                )
+                              ) : (
+                                <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-slate-50 border border-slate-200 text-[9px] font-semibold text-slate-500">
+                                  Sin impacto en horas contrato
+                                </span>
+                              )}
+                              <div
+                                className="text-[10px] text-slate-600 truncate max-w-[180px]"
+                                title={`Registrado/sincronizado por: ${sol.creadoPor || 'Sin registro'}${fechaCorta ? ` · ${fechaCorta}` : ''}`}
+                              >
+                                <span className="font-semibold text-slate-500">Por:</span>{' '}
+                                <span className="font-mono">{sol.creadoPor || 'Sin registro'}</span>
+                              </div>
+                              {fechaCorta && (
+                                <div className="text-[9px] text-slate-400 tabular-nums">{fechaCorta}</div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       <td className="p-3 max-w-xs">
@@ -849,7 +947,7 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
                       )}
                     </div>
                   </td>
-                  <td colSpan={3} className="p-3 text-[10px] text-slate-500 font-normal">
+                  <td colSpan={4} className="p-3 text-[10px] text-slate-500 font-normal">
                     Excluye trámites sin variación de horas (Art. 69 / Dto. 352) de la suma vigente → solicitada.
                   </td>
                 </tr>
