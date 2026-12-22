@@ -75,6 +75,8 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
   const [filtroTipo, setFiltroTipo] = useState<'TODOS' | TipoMovimientoDotacion>('TODOS');
   const [filtroEstado, setFiltroEstado] = useState<'TODOS' | 'ABIERTAS' | EstadoRevisionSolicitudDotacion>('ABIERTAS');
   const [filtroComuna, setFiltroComuna] = useState('TODAS');
+  const [filtroEstamento, setFiltroEstamento] = useState<'TODOS' | 'DOCENTE' | 'ASISTENTE'>('TODOS');
+  const [filtroCalidad, setFiltroCalidad] = useState<string>('TODAS');
   const [feedback, setFeedback] = useState<{ tipo: 'success' | 'error'; texto: string } | null>(null);
   const [procesandoId, setProcesandoId] = useState<string | null>(null);
 
@@ -90,6 +92,15 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
     () => Array.from(new Set(establecimientos.map(e => e.comuna).filter(Boolean))).sort(),
     [establecimientos]
   );
+  const calidadesDisponibles = useMemo(() => {
+    const set = new Set<string>();
+    for (const s of solicitudes) {
+      if (filtroEstamento !== 'TODOS' && s.entidadTipo !== filtroEstamento) continue;
+      const cal = (s.calidadJuridica || '').trim();
+      if (cal) set.add(cal);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+  }, [solicitudes, filtroEstamento]);
 
   const actorNombre = usuarioActual?.email || usuarioActual?.nombreCompleto || 'nivel_central';
   const rolActor = usuarioActual?.role;
@@ -149,6 +160,11 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
     const q = busqueda.trim().toLowerCase();
     return solicitudes.filter(s => {
       if (filtroTipo !== 'TODOS' && s.tipoMovimiento !== filtroTipo) return false;
+      if (filtroEstamento !== 'TODOS' && s.entidadTipo !== filtroEstamento) return false;
+      if (filtroCalidad !== 'TODAS') {
+        const cal = (s.calidadJuridica || '').trim().toLowerCase();
+        if (cal !== filtroCalidad.toLowerCase()) return false;
+      }
       if (filtroEstado === 'ABIERTAS') {
         if (!['PENDIENTE', 'EN_REVISION_UATP', 'VISADO_UATP'].includes(s.estadoRevision)) return false;
       } else if (filtroEstado !== 'TODOS' && s.estadoRevision !== filtroEstado) {
@@ -158,11 +174,91 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
       if (filtroComuna !== 'TODAS' && comuna !== filtroComuna) return false;
       if (!q) return true;
       const nombreEst = s.nombreEstablecimiento || colegiosByRbd.get(s.rbd)?.nombre || '';
-      return `${s.nombreFuncionario} ${s.runFuncionario} ${s.rbd} ${nombreEst} ${s.justificacionEscuela} ${s.cargoOAsignatura || ''}`
+      return `${s.nombreFuncionario} ${s.runFuncionario} ${s.rbd} ${nombreEst} ${s.justificacionEscuela} ${s.cargoOAsignatura || ''} ${s.calidadJuridica || ''}`
         .toLowerCase()
         .includes(q);
     });
-  }, [solicitudes, filtroTipo, filtroEstado, filtroComuna, busqueda, colegiosByRbd]);
+  }, [solicitudes, filtroTipo, filtroEstamento, filtroCalidad, filtroEstado, filtroComuna, busqueda, colegiosByRbd]);
+
+  const resumenHoras = useMemo(() => {
+    let aumentoHoras = 0;
+    let aumentoCasos = 0;
+    let disminucionHoras = 0;
+    let disminucionCasos = 0;
+    let noContinuidadHoras = 0;
+    let noContinuidadCasos = 0;
+    let contratoNuevoHoras = 0;
+    let contratoNuevoCasos = 0;
+    let totalVigentes = 0;
+    let totalSolicitadas = 0;
+    let totalAprobadas = 0;
+    let tieneAprobadas = false;
+
+    for (const s of filtradas) {
+      const vig = Number(s.horasVigentes) || 0;
+      const sol = Number(s.horasSolicitadas) || 0;
+      const delta = Number.isFinite(s.deltaHoras) ? Number(s.deltaHoras) : sol - vig;
+
+      if (s.tipoMovimiento !== 'ACOGIMIENTO_ART_69' && s.tipoMovimiento !== 'AUTORIZACION_DOCENTE_DTO_352') {
+        totalVigentes += vig;
+        totalSolicitadas += sol;
+      }
+      if (s.horasAprobadas !== undefined && s.horasAprobadas !== null) {
+        totalAprobadas += Number(s.horasAprobadas) || 0;
+        tieneAprobadas = true;
+      }
+
+      if (s.tipoMovimiento === 'AUMENTO_HORAS') {
+        aumentoCasos++;
+        aumentoHoras += Math.max(0, delta > 0 ? delta : sol - vig);
+      } else if (s.tipoMovimiento === 'DISMINUCION_HORAS') {
+        disminucionCasos++;
+        disminucionHoras += Math.abs(Math.min(0, delta < 0 ? delta : sol - vig));
+      } else if (s.tipoMovimiento === 'NO_CONTINUIDAD') {
+        noContinuidadCasos++;
+        noContinuidadHoras += Math.max(0, vig > 0 ? vig : sol);
+      } else if (s.tipoMovimiento === 'CONTRATO_NUEVO') {
+        contratoNuevoCasos++;
+        contratoNuevoHoras += Math.max(0, sol > 0 ? sol : delta);
+      }
+    }
+
+    const r = (n: number) => Math.round(n * 100) / 100;
+    const netoHoras = r(aumentoHoras + contratoNuevoHoras - (disminucionHoras + noContinuidadHoras));
+
+    return {
+      aumentoHoras: r(aumentoHoras),
+      aumentoCasos,
+      disminucionHoras: r(disminucionHoras),
+      disminucionCasos,
+      noContinuidadHoras: r(noContinuidadHoras),
+      noContinuidadCasos,
+      contratoNuevoHoras: r(contratoNuevoHoras),
+      contratoNuevoCasos,
+      netoHoras,
+      totalVigentes: r(totalVigentes),
+      totalSolicitadas: r(totalSolicitadas),
+      totalAprobadas: r(totalAprobadas),
+      tieneAprobadas
+    };
+  }, [filtradas]);
+
+  const hayFiltrosActivos =
+    filtroTipo !== 'TODOS' ||
+    filtroEstamento !== 'TODOS' ||
+    filtroCalidad !== 'TODAS' ||
+    filtroComuna !== 'TODAS' ||
+    filtroEstado !== 'ABIERTAS' ||
+    busqueda.trim() !== '';
+
+  const limpiarFiltros = () => {
+    setBusqueda('');
+    setFiltroTipo('TODOS');
+    setFiltroEstamento('TODOS');
+    setFiltroCalidad('TODAS');
+    setFiltroComuna('TODAS');
+    setFiltroEstado('ABIERTAS');
+  };
 
   const handleConfirmarModal = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -273,6 +369,103 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
         </div>
       </div>
 
+      {/* Resumen de Horas según filtros activos */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <button
+          type="button"
+          onClick={() => setFiltroTipo(prev => (prev === 'AUMENTO_HORAS' ? 'TODOS' : 'AUMENTO_HORAS'))}
+          className={`text-left rounded-xl p-3 border transition-all ${
+            filtroTipo === 'AUMENTO_HORAS'
+              ? 'bg-emerald-100 border-emerald-500 ring-2 ring-emerald-300'
+              : 'bg-emerald-50/70 border-emerald-200 hover:bg-emerald-50'
+          }`}
+          title="Click para filtrar solicitudes de Aumento de Horas"
+        >
+          <div className="text-[10px] font-bold uppercase text-emerald-800">Hrs. en Aumento</div>
+          <div className="text-xl font-black text-emerald-900 tabular-nums mt-0.5">
+            +{resumenHoras.aumentoHoras}h
+          </div>
+          <div className="text-[10px] text-emerald-700 tabular-nums">
+            {resumenHoras.aumentoCasos} {resumenHoras.aumentoCasos === 1 ? 'solicitud' : 'solicitudes'}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFiltroTipo(prev => (prev === 'DISMINUCION_HORAS' ? 'TODOS' : 'DISMINUCION_HORAS'))}
+          className={`text-left rounded-xl p-3 border transition-all ${
+            filtroTipo === 'DISMINUCION_HORAS'
+              ? 'bg-amber-100 border-amber-500 ring-2 ring-amber-300'
+              : 'bg-amber-50/70 border-amber-200 hover:bg-amber-50'
+          }`}
+          title="Click para filtrar solicitudes de Disminución de Horas"
+        >
+          <div className="text-[10px] font-bold uppercase text-amber-800">Hrs. a Disminuir</div>
+          <div className="text-xl font-black text-amber-900 tabular-nums mt-0.5">
+            -{resumenHoras.disminucionHoras}h
+          </div>
+          <div className="text-[10px] text-amber-700 tabular-nums">
+            {resumenHoras.disminucionCasos} {resumenHoras.disminucionCasos === 1 ? 'solicitud' : 'solicitudes'}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFiltroTipo(prev => (prev === 'NO_CONTINUIDAD' ? 'TODOS' : 'NO_CONTINUIDAD'))}
+          className={`text-left rounded-xl p-3 border transition-all ${
+            filtroTipo === 'NO_CONTINUIDAD'
+              ? 'bg-rose-100 border-rose-500 ring-2 ring-rose-300'
+              : 'bg-rose-50/70 border-rose-200 hover:bg-rose-50'
+          }`}
+          title="Click para filtrar solicitudes de No Continuidad"
+        >
+          <div className="text-[10px] font-bold uppercase text-rose-800">Hrs. No Continuidad</div>
+          <div className="text-xl font-black text-rose-900 tabular-nums mt-0.5">
+            -{resumenHoras.noContinuidadHoras}h
+          </div>
+          <div className="text-[10px] text-rose-700 tabular-nums">
+            {resumenHoras.noContinuidadCasos} {resumenHoras.noContinuidadCasos === 1 ? 'solicitud' : 'solicitudes'}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFiltroTipo(prev => (prev === 'CONTRATO_NUEVO' ? 'TODOS' : 'CONTRATO_NUEVO'))}
+          className={`text-left rounded-xl p-3 border transition-all ${
+            filtroTipo === 'CONTRATO_NUEVO'
+              ? 'bg-indigo-100 border-indigo-500 ring-2 ring-indigo-300'
+              : 'bg-indigo-50/70 border-indigo-200 hover:bg-indigo-50'
+          }`}
+          title="Click para filtrar Contratos Nuevos"
+        >
+          <div className="text-[10px] font-bold uppercase text-indigo-800">Hrs. Contratos Nuevos</div>
+          <div className="text-xl font-black text-indigo-900 tabular-nums mt-0.5">
+            +{resumenHoras.contratoNuevoHoras}h
+          </div>
+          <div className="text-[10px] text-indigo-700 tabular-nums">
+            {resumenHoras.contratoNuevoCasos} {resumenHoras.contratoNuevoCasos === 1 ? 'solicitud' : 'solicitudes'}
+          </div>
+        </button>
+
+        <div
+          className={`rounded-xl p-3 border ${
+            resumenHoras.netoHoras > 0
+              ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
+              : resumenHoras.netoHoras < 0
+              ? 'bg-amber-50 border-amber-300 text-amber-900'
+              : 'bg-slate-50 border-slate-200 text-slate-900'
+          }`}
+        >
+          <div className="text-[10px] font-bold uppercase opacity-80">Balance Neto Filtrado</div>
+          <div className="text-xl font-black tabular-nums mt-0.5">
+            {resumenHoras.netoHoras > 0 ? `+${resumenHoras.netoHoras}h` : `${resumenHoras.netoHoras}h`}
+          </div>
+          <div className="text-[10px] opacity-80 tabular-nums">
+            (Aum. + Nuevos) − (Dism. + No Cont.)
+          </div>
+        </div>
+      </div>
+
       {/* Filtros */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -281,6 +474,16 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
             <span>Bandeja de Solicitudes GDP, Aumentos/Disminuciones y Art. 69 ({filtradas.length})</span>
           </div>
           <div className="flex items-center gap-2">
+            {hayFiltrosActivos && (
+              <button
+                type="button"
+                onClick={limpiarFiltros}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Limpiar filtros</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => void cargar()}
@@ -302,17 +505,44 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="text"
               value={busqueda}
               onChange={e => setBusqueda(e.target.value)}
-              placeholder="Buscar funcionario, RUN, RBD o escuela..."
+              placeholder="Buscar funcionario, RUN, RBD..."
               className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white"
             />
           </div>
+
+          <select
+            value={filtroEstamento}
+            onChange={e => {
+              const next = e.target.value as 'TODOS' | 'DOCENTE' | 'ASISTENTE';
+              setFiltroEstamento(next);
+              setFiltroCalidad('TODAS');
+            }}
+            className="px-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white font-semibold"
+          >
+            <option value="TODOS">Todos los Estamentos</option>
+            <option value="DOCENTE">Docentes</option>
+            <option value="ASISTENTE">Asistentes de la Educación</option>
+          </select>
+
+          <select
+            value={filtroCalidad}
+            onChange={e => setFiltroCalidad(e.target.value)}
+            className="px-3 py-1.5 text-xs border border-slate-300 rounded-xl bg-white font-semibold"
+          >
+            <option value="TODAS">Todas las Calidades Jurídicas</option>
+            {calidadesDisponibles.map(c => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
 
           <select
             value={filtroEstado}
@@ -562,6 +792,39 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
                 })
               )}
             </tbody>
+            {filtradas.length > 0 && (
+              <tfoot className="bg-slate-50 border-t-2 border-slate-200 text-xs font-bold text-slate-800">
+                <tr>
+                  <td colSpan={3} className="p-3 text-right uppercase text-[10px] tracking-wider text-slate-600">
+                    Totales ({filtradas.length} {filtradas.length === 1 ? 'solicitud filtrada' : 'solicitudes filtradas'}):
+                  </td>
+                  <td className="p-3 text-center tabular-nums">
+                    <div>
+                      <span className="text-slate-500">{resumenHoras.totalVigentes}h</span>
+                      <span className="mx-1">→</span>
+                      <span className="font-black text-slate-900">{resumenHoras.totalSolicitadas}h</span>
+                    </div>
+                    <div
+                      className={`text-[10px] font-black ${
+                        resumenHoras.netoHoras > 0
+                          ? 'text-emerald-700'
+                          : resumenHoras.netoHoras < 0
+                          ? 'text-amber-700'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      Neto: {resumenHoras.netoHoras > 0 ? `+${resumenHoras.netoHoras}h` : `${resumenHoras.netoHoras}h`}
+                      {resumenHoras.tieneAprobadas && (
+                        <span className="ml-1 text-indigo-700">(Aprob: {resumenHoras.totalAprobadas}h)</span>
+                      )}
+                    </div>
+                  </td>
+                  <td colSpan={3} className="p-3 text-[10px] text-slate-500 font-normal">
+                    Excluye trámites sin variación de horas (Art. 69 / Dto. 352) de la suma vigente → solicitada.
+                  </td>
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
       </div>
