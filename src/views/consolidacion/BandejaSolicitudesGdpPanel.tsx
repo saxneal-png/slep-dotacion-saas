@@ -23,6 +23,10 @@ import {
 import { AuthSession } from '../../types/authTypes';
 import { usePermisos } from '../../security/PermisosContext';
 import {
+  listarTodosLosAsistentesTerritorio,
+  listarTodosLosDocentesTerritorio
+} from '../../database/db';
+import {
   derivarSolicitudAMesaMovilidad,
   listarSolicitudesMovimientoDotacion,
   sancionarSolicitudDotacion,
@@ -70,6 +74,7 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
   const puedeSancionarGdp = can('solicitudes_dotacion.ejecutar');
 
   const [solicitudes, setSolicitudes] = useState<SolicitudMovimientoDotacion[]>([]);
+  const [horasNominaPorId, setHorasNominaPorId] = useState<Map<string, number>>(new Map());
   const [cargando, setCargando] = useState(true);
   const [busqueda, setBusqueda] = useState('');
   const [filtroTipo, setFiltroTipo] = useState<'TODOS' | TipoMovimientoDotacion>('TODOS');
@@ -115,7 +120,19 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
         establecimientos: establecimientosRef.current,
         usuarioActor: actorNombre
       });
-      const lista = await listarSolicitudesMovimientoDotacion({ periodo: periodoActivo });
+      const [lista, docs, asists] = await Promise.all([
+        listarSolicitudesMovimientoDotacion({ periodo: periodoActivo }),
+        listarTodosLosDocentesTerritorio(periodoActivo),
+        listarTodosLosAsistentesTerritorio(periodoActivo)
+      ]);
+      const mapaHoras = new Map<string, number>();
+      for (const d of docs) {
+        mapaHoras.set(d.id, Number(d.horasContrato || 0));
+      }
+      for (const a of asists) {
+        mapaHoras.set(a.id, Number(a.horasContrato || 0));
+      }
+      setHorasNominaPorId(mapaHoras);
       setSolicitudes(lista);
     } catch (err: any) {
       setFeedback({ tipo: 'error', texto: err?.message || 'Error cargando solicitudes de dotación.' });
@@ -674,6 +691,19 @@ export const BandejaSolicitudesGdpPanel: React.FC<BandejaSolicitudesGdpPanelProp
                                 <span className="ml-1 text-indigo-700">(Aprob: {sol.horasAprobadas}h)</span>
                               )}
                             </div>
+                            {esAbierta &&
+                              (sol.tipoMovimiento === 'AUMENTO_HORAS' ||
+                                sol.tipoMovimiento === 'DISMINUCION_HORAS' ||
+                                sol.tipoMovimiento === 'CONTRATO_NUEVO') &&
+                              horasNominaPorId.has(sol.funcionarioId) &&
+                              Math.abs((horasNominaPorId.get(sol.funcionarioId) || 0) - Number(sol.horasSolicitadas || 0)) < 0.01 && (
+                                <div
+                                  className="mt-1 inline-flex items-center px-1.5 py-0.5 rounded bg-sky-50 border border-sky-200 text-[9px] font-bold text-sky-800 leading-tight"
+                                  title="El establecimiento ya modificó las horas en su nómina escolar. Resta solo la sanción formal de GDP."
+                                >
+                                  Ya ajustado en escuela · Falta sanción GDP
+                                </div>
+                              )}
                           </div>
                         )}
                       </td>

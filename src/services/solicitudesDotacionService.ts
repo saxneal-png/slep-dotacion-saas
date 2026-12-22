@@ -26,7 +26,7 @@ import {
   normalizarFuentesFinanciamientoAsistente,
   normalizarFuentesFinanciamientoDocente
 } from './auditoriaDocenteService';
-import { esRunValidoParaDedup } from '../utils/rutUtils';
+import { esRunValidoParaDedup, limpiarRutParaId } from '../utils/rutUtils';
 
 function generarIdSolicitudDotacion(): string {
   return `smd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -222,6 +222,117 @@ function syncSolicitudSupabase(sol: SolicitudMovimientoDotacion): void {
     );
 }
 
+async function pullSolicitudesDesdeSupabase(periodo: number, rbd?: string): Promise<void> {
+  if (!isSupabaseEnabled()) return;
+  try {
+    const db = await getDb();
+    const PAGE_SIZE = 1000;
+    let from = 0;
+    const remoteRows: any[] = [];
+
+    while (true) {
+      let query = supabase
+        .from('solicitudes_movimiento_dotacion')
+        .select('*')
+        .eq('periodo', periodo)
+        .range(from, from + PAGE_SIZE - 1);
+      if (rbd) {
+        query = query.eq('rbd', rbd);
+      }
+      const { data, error } = await query;
+      if (error) {
+        console.warn('[solicitudesDotacionService] Aviso trayendo solicitudes desde Supabase:', error);
+        return;
+      }
+      if (!data || data.length === 0) break;
+      remoteRows.push(...data);
+      if (data.length < PAGE_SIZE) break;
+      from += PAGE_SIZE;
+    }
+
+    if (remoteRows.length === 0) return;
+
+    // Limpiar duplicados locales abiertos antes de volcar el estado remoto canónico
+    if (rbd) {
+      db.run(
+        `DELETE FROM solicitudes_movimiento_dotacion
+         WHERE periodo = ? AND rbd = ?
+           AND estado_revision IN ('PENDIENTE', 'EN_REVISION_UATP', 'VISADO_UATP');`,
+        [periodo, rbd]
+      );
+    } else {
+      db.run(
+        `DELETE FROM solicitudes_movimiento_dotacion
+         WHERE periodo = ?
+           AND estado_revision IN ('PENDIENTE', 'EN_REVISION_UATP', 'VISADO_UATP');`,
+        [periodo]
+      );
+    }
+
+    const stmt = db.prepare(
+      `INSERT OR REPLACE INTO solicitudes_movimiento_dotacion (
+        id, periodo, rbd, nombre_establecimiento, comuna, entidad_tipo,
+        funcionario_id, run_funcionario, nombre_funcionario, calidad_juridica, cargo_o_asignatura,
+        tipo_movimiento, propuesta_gdp_origen, horas_vigentes, horas_solicitadas, delta_horas,
+        aplica_articulo_69_previo, aplica_articulo_69_solicitado,
+        fuentes_actuales_json, fuentes_solicitadas_json,
+        remuneracion_mensual_estimada, accion_pme, justificacion_escuela,
+        estado_revision, horas_aprobadas, visado_uatp_por, fecha_visacion_uatp, observacion_uatp,
+        sancionado_gdp_por, rol_sancionador, fecha_sancion_gdp, observacion_sancion,
+        aplicado_a_nomina, solicitud_movilidad_id, creado_por, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`
+    );
+    try {
+      for (const r of remoteRows) {
+        stmt.run([
+          r.id,
+          Number(r.periodo) || periodo,
+          String(r.rbd),
+          r.nombre_establecimiento || null,
+          r.comuna || null,
+          r.entidad_tipo || 'DOCENTE',
+          String(r.funcionario_id),
+          String(r.run_funcionario || ''),
+          String(r.nombre_funcionario || ''),
+          r.calidad_juridica || null,
+          r.cargo_o_asignatura || null,
+          r.tipo_movimiento,
+          r.propuesta_gdp_origen || null,
+          Number(r.horas_vigentes) || 0,
+          Number(r.horas_solicitadas) || 0,
+          Number(r.delta_horas) || 0,
+          r.aplica_articulo_69_previo ? 1 : 0,
+          r.aplica_articulo_69_solicitado ? 1 : 0,
+          r.fuentes_actuales_json ? (typeof r.fuentes_actuales_json === 'string' ? r.fuentes_actuales_json : JSON.stringify(r.fuentes_actuales_json)) : null,
+          r.fuentes_solicitadas_json ? (typeof r.fuentes_solicitadas_json === 'string' ? r.fuentes_solicitadas_json : JSON.stringify(r.fuentes_solicitadas_json)) : null,
+          Number(r.remuneracion_mensual_estimada) || 0,
+          r.accion_pme || null,
+          String(r.justificacion_escuela || ''),
+          r.estado_revision || 'PENDIENTE',
+          r.horas_aprobadas !== null && r.horas_aprobadas !== undefined ? Number(r.horas_aprobadas) : null,
+          r.visado_uatp_por || null,
+          r.fecha_visacion_uatp || null,
+          r.observacion_uatp || null,
+          r.sancionado_gdp_por || null,
+          r.rol_sancionador || null,
+          r.fecha_sancion_gdp || null,
+          r.observacion_sancion || null,
+          r.aplicado_a_nomina ? 1 : 0,
+          r.solicitud_movilidad_id || null,
+          r.creado_por || null,
+          r.created_at || null,
+          r.updated_at || null
+        ]);
+      }
+    } finally {
+      stmt.free();
+    }
+    persistDb();
+  } catch (err) {
+    console.warn('[solicitudesDotacionService] Error en pullSolicitudesDesdeSupabase:', err);
+  }
+}
+
 export async function listarSolicitudesMovimientoDotacion(filtros?: {
   periodo?: number;
   rbd?: string;
@@ -254,7 +365,20 @@ export async function listarSolicitudesMovimientoDotacion(filtros?: {
     params
   );
   if (!res[0]) return [];
-  return res[0].values.map(mapRowToSolicitud);
+  const filas = res[0].values.map(mapRowToSolicitud);
+
+  // Deduplicar solicitudes abiertas en lectura para evitar doble conteo en cachés locales antiguas
+  const vistasAbiertas = new Set<string>();
+  const resultado: SolicitudMovimientoDotacion[] = [];
+  for (const s of filas) {
+    if (ESTADOS_ACTIVOS_EN_REVISION.includes(s.estadoRevision)) {
+      const clave = `${s.rbd}_${s.funcionarioId}_${s.tipoMovimiento}`;
+      if (vistasAbiertas.has(clave)) continue;
+      vistasAbiertas.add(clave);
+    }
+    resultado.push(s);
+  }
+  return resultado;
 }
 
 export async function obtenerSolicitudPorId(
@@ -1335,15 +1459,43 @@ export async function sincronizarSolicitudesDesdeNomina(params?: {
   const estByRbd = new Map((params?.establecimientos || []).map(e => [e.rbd, e]));
   const actor = params?.usuarioActor || 'sincronizacion_nomina';
 
+  await pullSolicitudesDesdeSupabase(periodo, rbdFiltro);
+
   const [docentes, asistentes, existentes] = await Promise.all([
     rbdFiltro ? listarDocentes(rbdFiltro, periodo) : listarTodosLosDocentesTerritorio(periodo),
     rbdFiltro ? listarAsistentes(rbdFiltro, periodo) : listarTodosLosAsistentesTerritorio(periodo),
     listarSolicitudesMovimientoDotacion({ periodo, rbd: rbdFiltro })
   ]);
 
-  const clavesExistentes = new Set(
-    existentes.map(s => `${s.funcionarioId}_${s.tipoMovimiento}`)
-  );
+  const clavesExistentes = new Set<string>();
+  const registrarClave = (
+    rbd: string,
+    entidadTipo: 'DOCENTE' | 'ASISTENTE',
+    funcId: string,
+    run: string | undefined,
+    tipoMov: TipoMovimientoDotacion
+  ) => {
+    clavesExistentes.add(`${funcId}_${tipoMov}`);
+    if (run && esRunValidoParaDedup(run)) {
+      clavesExistentes.add(`run:${rbd}_${entidadTipo}_${limpiarRutParaId(run)}_${tipoMov}`);
+    }
+  };
+  const yaExisteSolicitud = (
+    rbd: string,
+    entidadTipo: 'DOCENTE' | 'ASISTENTE',
+    funcId: string,
+    run: string | undefined,
+    tipoMov: TipoMovimientoDotacion
+  ): boolean => {
+    if (clavesExistentes.has(`${funcId}_${tipoMov}`)) return true;
+    if (run && esRunValidoParaDedup(run)) {
+      return clavesExistentes.has(`run:${rbd}_${entidadTipo}_${limpiarRutParaId(run)}_${tipoMov}`);
+    }
+    return false;
+  };
+  for (const s of existentes) {
+    registrarClave(s.rbd, s.entidadTipo, s.funcionarioId, s.runFuncionario, s.tipoMovimiento);
+  }
 
   let creadas = 0;
 
@@ -1361,7 +1513,7 @@ export async function sincronizarSolicitudesDesdeNomina(params?: {
       `Propuesta GDP registrada en nómina docente (${prop}).`;
 
     const tipoMov = clasificarPropuestaGdp(prop, horasBase, horasSol, true);
-    if (tipoMov && !clavesExistentes.has(`${d.id}_${tipoMov}`)) {
+    if (tipoMov && !yaExisteSolicitud(d.rbd, 'DOCENTE', d.id, d.run, tipoMov)) {
       await guardarSolicitudMovimientoDotacion(
         {
           periodo,
@@ -1391,11 +1543,11 @@ export async function sincronizarSolicitudesDesdeNomina(params?: {
         },
         { usuario: actor }
       );
-      clavesExistentes.add(`${d.id}_${tipoMov}`);
+      registrarClave(d.rbd, 'DOCENTE', d.id, d.run, tipoMov);
       creadas++;
     }
 
-    if (d.aplicaArticulo69 && !clavesExistentes.has(`${d.id}_ACOGIMIENTO_ART_69`)) {
+    if (d.aplicaArticulo69 && !yaExisteSolicitud(d.rbd, 'DOCENTE', d.id, d.run, 'ACOGIMIENTO_ART_69')) {
       await guardarSolicitudMovimientoDotacion(
         {
           periodo,
@@ -1422,11 +1574,11 @@ export async function sincronizarSolicitudesDesdeNomina(params?: {
         },
         { usuario: actor }
       );
-      clavesExistentes.add(`${d.id}_ACOGIMIENTO_ART_69`);
+      registrarClave(d.rbd, 'DOCENTE', d.id, d.run, 'ACOGIMIENTO_ART_69');
       creadas++;
     }
 
-    if (d.requiereAutorizacionDocente && !clavesExistentes.has(`${d.id}_AUTORIZACION_DOCENTE_DTO_352`)) {
+    if (d.requiereAutorizacionDocente && !yaExisteSolicitud(d.rbd, 'DOCENTE', d.id, d.run, 'AUTORIZACION_DOCENTE_DTO_352')) {
       await guardarSolicitudMovimientoDotacion(
         {
           periodo,
@@ -1451,7 +1603,7 @@ export async function sincronizarSolicitudesDesdeNomina(params?: {
         },
         { usuario: actor }
       );
-      clavesExistentes.add(`${d.id}_AUTORIZACION_DOCENTE_DTO_352`);
+      registrarClave(d.rbd, 'DOCENTE', d.id, d.run, 'AUTORIZACION_DOCENTE_DTO_352');
       creadas++;
     }
   }
@@ -1466,7 +1618,7 @@ export async function sincronizarSolicitudesDesdeNomina(params?: {
     const prop = (a.propuestaGdp || 'Continuidad').trim();
     const tipoMov = clasificarPropuestaGdp(prop, horasBase, horasSol, true);
 
-    if (tipoMov && !clavesExistentes.has(`${a.id}_${tipoMov}`)) {
+    if (tipoMov && !yaExisteSolicitud(a.rbd, 'ASISTENTE', a.id, a.run, tipoMov)) {
       const esIndef =
         (a.horasSubvencionGeneralIndefinido || 0) +
           (a.horasSepIndefinido || 0) +
@@ -1502,7 +1654,7 @@ export async function sincronizarSolicitudesDesdeNomina(params?: {
         },
         { usuario: actor }
       );
-      clavesExistentes.add(`${a.id}_${tipoMov}`);
+      registrarClave(a.rbd, 'ASISTENTE', a.id, a.run, tipoMov);
       creadas++;
     }
   }
