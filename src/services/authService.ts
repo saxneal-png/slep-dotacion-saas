@@ -1,4 +1,9 @@
-import { UsuarioSistema, UserRole, PermisosRol, AuthSession, RolId, EstadoPausaRevision, ResumenEstamentoPausa } from '../types/authTypes';
+import { UsuarioSistema, UserRole, PermisosRol, AuthSession, RolId, EstadoPausaRevision as BaseEstadoPausaRevision, ResumenEstamentoPausa } from '../types/authTypes';
+
+/** Extiende EstadoPausaRevision con soporte de excepciones individuales sin salir del ámbito de este módulo. */
+interface EstadoPausaRevision extends BaseEstadoPausaRevision {
+  usuariosExentos?: string[];
+}
 import { esRolNivelCentral, normalizarRol, ROLES_DEFINICIONES } from '../security/rolesDefinitions';
 import { RolesPermisosService } from './rolesPermisosService';
 import { DIRECTORES_TERRITORIO, DirectorItem } from '../data/directoresTerritorio';
@@ -43,6 +48,10 @@ export const ROLES_PAUSABLES_ESTAMENTO: readonly RolId[] = [
   'director_establecimiento',
   'jefe_utp_establecimiento'
 ] as const;
+
+function estaExentoDePausa(userId: string | undefined, pausa: EstadoPausaRevision | null): boolean {
+  return Boolean(userId && pausa?.usuariosExentos?.includes(userId));
+}
 
 // FunciÃ³n para derivar hash criptogrÃ¡fico usando SHA-256 con Salt
 const PBKDF2_ITERATIONS = 100000;
@@ -631,7 +640,12 @@ export class AuthService {
       const esProtegido = (encontrado.email || '').toLowerCase() === SUPER_USUARIO_EMAIL || ROLES_EXENTOS_PAUSA.includes(rolNorm);
       if (!encontrado.activo || !esProtegido) {
         const pausa = (await this.sincronizarEstadoPausaDesdeNube().catch(() => null)) || this.getEstadoPausaRevision();
-        if (pausa?.activa && pausa.rolesAfectados.includes(rolNorm) && !esProtegido) {
+        if (
+          pausa?.activa &&
+          pausa.rolesAfectados.includes(rolNorm) &&
+          !esProtegido &&
+          !estaExentoDePausa(encontrado.id, pausa)
+        ) {
           if (authenticatedViaSupabase) await supabase.auth.signOut().catch(() => {});
           throw new Error(
             `Acceso pausado por Revisión Interna UATP: El trabajo para su estamento se encuentra suspendido temporalmente mientras el equipo territorial realiza la auditoría de dotación. Motivo: ${pausa.motivo || 'Revisión técnica en curso'}.`
@@ -1048,6 +1062,21 @@ export class AuthService {
     );
     await actualizarEstadoUsuariosMasivoDb([userId], nuevoEstado);
 
+    const pausa = this.getEstadoPausaRevision();
+    const rolNorm = normalizarRol(u.role);
+    if (pausa?.activa && pausa.rolesAfectados.includes(rolNorm)) {
+      const exentosActuales = Array.isArray(pausa.usuariosExentos) ? pausa.usuariosExentos : [];
+      const exentosActualizados = nuevoEstado
+        ? Array.from(new Set([...exentosActuales, userId]))
+        : exentosActuales.filter(id => id !== userId);
+      const pausaActualizada: EstadoPausaRevision = {
+        ...pausa,
+        usuariosExentos: exentosActualizados
+      };
+      localStorage.setItem(STORAGE_PAUSA_KEY, JSON.stringify(pausaActualizada));
+      await this.guardarEstadoPausaEnNube(pausaActualizada);
+    }
+
     return u;
   }
 
@@ -1387,7 +1416,8 @@ export class AuthService {
             rolesAfectados: raw.rolesAfectados,
             motivo: raw.motivo,
             activadoPor: raw.activadoPor,
-            fechaActivacion: raw.fechaActivacion
+            fechaActivacion: raw.fechaActivacion,
+            usuariosExentos: Array.isArray(raw.usuariosExentos) ? raw.usuariosExentos : []
           };
           localStorage.setItem(STORAGE_PAUSA_KEY, JSON.stringify(estado));
           return estado;
@@ -1483,13 +1513,19 @@ export class AuthService {
     const rolesAcumulados = Array.from(
       new Set([...(estadoPrevio?.activa ? estadoPrevio.rolesAfectados : []), ...rolesValidos])
     );
+    const idsPausados = new Set(modificados.map(m => m.id));
+    const exentosRestantes = (estadoPrevio?.activa && Array.isArray(estadoPrevio.usuariosExentos)
+      ? estadoPrevio.usuariosExentos
+      : []
+    ).filter(id => !idsPausados.has(id));
 
     const estadoPausa: EstadoPausaRevision = {
       activa: true,
       rolesAfectados: rolesAcumulados,
       motivo: motivo.trim() || 'Revisión técnica interna territorial UATP',
       activadoPor: usuarioEjecutor || 'Super Usuario',
-      fechaActivacion: new Date().toISOString()
+      fechaActivacion: new Date().toISOString(),
+      usuariosExentos: exentosRestantes
     };
     localStorage.setItem(STORAGE_PAUSA_KEY, JSON.stringify(estadoPausa));
     localStorage.setItem(
@@ -1604,8 +1640,13 @@ export class AuthService {
     const yo = usuarios.find(u => u.id === session.usuario.id || (u.email && u.email.toLowerCase() === emailNorm));
     const pausa = this.getEstadoPausaRevision();
 
-    // Si hay pausa activa para su rol y no es un rol protegido UATP, invalidar de inmediato
-    if (!ROLES_EXENTOS_PAUSA.includes(rolNorm) && pausa?.activa && pausa.rolesAfectados.includes(rolNorm)) {
+    // Si hay pausa activa para su rol y no es un rol protegido UATP ni está exento individualmente, invalidar de inmediato
+    if (
+      !ROLES_EXENTOS_PAUSA.includes(rolNorm) &&
+      pausa?.activa &&
+      pausa.rolesAfectados.includes(rolNorm) &&
+      !estaExentoDePausa(session.usuario.id, pausa)
+    ) {
       return {
         valida: false,
         motivo: 'Sesión pausada: El acceso a su estamento se encuentra suspendido temporalmente por inicio del período de Revisión Interna UATP (' + (pausa.motivo || 'Auditoría técnica') + ').'
@@ -1669,7 +1710,12 @@ export class AuthService {
 
       const rolEfectivo = userResp.data?.role ? normalizarRol(userResp.data.role) : rolNorm;
 
-      if (!ROLES_EXENTOS_PAUSA.includes(rolEfectivo) && pausaRemota?.activa && pausaRemota.rolesAfectados.includes(rolEfectivo)) {
+      if (
+        !ROLES_EXENTOS_PAUSA.includes(rolEfectivo) &&
+        pausaRemota?.activa &&
+        pausaRemota.rolesAfectados.includes(rolEfectivo) &&
+        !estaExentoDePausa(session.usuario.id, pausaRemota)
+      ) {
         return {
           valida: false,
           motivo: 'Sesión pausada: El acceso a su estamento se encuentra suspendido temporalmente por inicio del período de Revisión Interna UATP (' + (pausaRemota.motivo || 'Auditoría técnica') + ').'

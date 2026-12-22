@@ -249,4 +249,38 @@ describe('Control de Sesiones Masivo y Pausa por Revisión Interna UATP', () => 
     expect(AuthService.verificarSesionValida(sesionAsesor).valida).toBe(true);
     expect(AuthService.verificarSesionValida(sesionCoord).valida).toBe(true);
   });
+
+  it('permite exención individual de un director con toggleEstadoUsuario durante pausa activa sin desbloquear a los demás', async () => {
+    await AuthService.pausarAccesoMasivo(['director_establecimiento'], 'Revisión interna UATP');
+
+    const directorExento = DIRECTORES_TERRITORIO[0];
+    const otroDirector = DIRECTORES_TERRITORIO[1];
+    const idExento = `user-dir-${directorExento.rbd}`;
+
+    // Activar individualmente al primer director
+    await AuthService.toggleEstadoUsuario(idExento, true);
+
+    const pausaTrasActivar = AuthService.getEstadoPausaRevision() as { usuariosExentos?: string[] } | null;
+    expect(pausaTrasActivar?.usuariosExentos).toContain(idExento);
+
+    // El director exento puede iniciar sesión y mantener sesión válida
+    const sesionExento = await AuthService.login(directorExento.email, '123456');
+    expect(sesionExento.usuario.id).toBe(idExento);
+    expect(AuthService.verificarSesionValida(sesionExento).valida).toBe(true);
+
+    // Los demás directores siguen bloqueados
+    await expect(
+      AuthService.login(otroDirector.email, '123456')
+    ).rejects.toThrow(/Acceso pausado por Revisión Interna UATP/i);
+
+    // Desactivar nuevamente al director lo remueve de usuariosExentos y vuelve a bloquearlo
+    await AuthService.toggleEstadoUsuario(idExento, false);
+
+    const pausaTrasDesactivar = AuthService.getEstadoPausaRevision() as { usuariosExentos?: string[] } | null;
+    expect(pausaTrasDesactivar?.usuariosExentos || []).not.toContain(idExento);
+    expect(AuthService.verificarSesionValida(sesionExento).valida).toBe(false);
+    await expect(
+      AuthService.login(directorExento.email, '123456')
+    ).rejects.toThrow(/Acceso pausado por Revisión Interna UATP/i);
+  });
 });
