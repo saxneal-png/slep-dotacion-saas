@@ -930,47 +930,6 @@ export interface ContradiccionIntraEscuelaItem {
   motivoCoincidencia: string;
 }
 
-const STOPWORDS_CONTRADICCION = new Set([
-  'para',
-  'con',
-  'por',
-  'del',
-  'las',
-  'los',
-  'una',
-  'uno',
-  'sin',
-  'mas',
-  'que',
-  'sobre',
-  'horas',
-  'hora',
-  'aula',
-  'docente',
-  'profesor',
-  'profesora',
-  'cargo',
-  'funcion',
-  'apoyo',
-  'plan',
-  'general',
-  'vacante',
-  'necesidad',
-  'reemplazo',
-  'escuela',
-  'liceo',
-  'educacion',
-  'basica',
-  'media',
-  'taller',
-  'asignatura',
-  'otro',
-  'otros',
-  'curso',
-  'cursos',
-  'programa'
-]);
-
 function normalizarTextoSimple(texto?: string | null): string {
   return String(texto || '')
     .toLowerCase()
@@ -981,66 +940,87 @@ function normalizarTextoSimple(texto?: string | null): string {
     .trim();
 }
 
-function extraerFrasesYTokens(textos: Array<string | undefined | null>): {
-  frases: string[];
-  tokens: Set<string>;
-} {
-  const frasesSet = new Set<string>();
-  const tokens = new Set<string>();
-  for (const t of textos) {
-    const norm = normalizarTextoSimple(t);
-    if (!norm || norm.length < 3) continue;
-    frasesSet.add(norm);
-    for (const part of norm.split(' ')) {
-      if (part.length >= 4 && !STOPWORDS_CONTRADICCION.has(part)) {
-        tokens.add(part);
-      }
-    }
-  }
-  return { frases: Array.from(frasesSet), tokens };
+const REGEX_ASIGNATURA_GENERICA_EXCLUIDA =
+  /\b(orientacion|consejo de curso|jefatura|taller|libre disposicion|apoyo|acompanamiento|reforzamiento|co docencia|codocencia|recreo|planificacion|colaborativo|reunion)\b/;
+
+interface ReglaCanonica {
+  id: string;
+  label: string;
+  test: (norm: string) => boolean;
 }
 
-function buscarCoincidenciaTextual(
-  a: { frases: string[]; tokens: Set<string> },
-  b: { frases: string[]; tokens: Set<string> }
-): string | null {
-  for (const fa of a.frases) {
-    if (fa.length < 4) continue;
-    for (const fb of b.frases) {
-      if (fb.length < 4) continue;
-      if (fa === fb) {
-        return `Coincidencia exacta en función/asignatura: "${fa}"`;
-      }
-      if (
-        (fa.length >= 6 && fb.includes(fa)) ||
-        (fb.length >= 6 && fa.includes(fb))
-      ) {
-        const ref = fa.length <= fb.length ? fa : fb;
-        return `Perfil relacionado: "${ref}"`;
-      }
+const REGLAS_CANON_DOCENTE: ReglaCanonica[] = [
+  { id: 'ED_FISICA', label: 'Educación Física', test: s => /\b(ed fisica|educacion fisica|deporte|deportes)\b/.test(s) },
+  { id: 'MATEMATICA', label: 'Matemática', test: s => /\b(matematica|matematicas|calculo|algebra|geometria)\b/.test(s) },
+  { id: 'LENGUAJE', label: 'Lenguaje y Comunicación', test: s => /\b(lenguaje|lengua y literatura|castellano|comunicacion)\b/.test(s) },
+  { id: 'INGLES', label: 'Inglés', test: s => /\b(ingles|english)\b/.test(s) },
+  { id: 'HISTORIA', label: 'Historia y Ciencias Sociales', test: s => /\b(historia|geografia|ciencias sociales|formacion ciudadana|educacion civica)\b/.test(s) },
+  { id: 'BIOLOGIA', label: 'Biología', test: s => /\b(biologia|anatomia)\b/.test(s) },
+  {
+    id: 'FISICA',
+    label: 'Física',
+    test: s => {
+      const sinEdFisica = s.replace(/\b(ed fisica|educacion fisica)\b/g, ' ');
+      return /\bfisica\b/.test(sinEdFisica);
     }
-  }
-  for (const ta of a.tokens) {
-    if (b.tokens.has(ta)) {
-      return `Término común en función/asignatura: "${ta}"`;
-    }
-  }
-  return null;
-}
+  },
+  { id: 'QUIMICA', label: 'Química', test: s => /\bquimica\b/.test(s) },
+  { id: 'CIENCIAS_NATURALES', label: 'Ciencias Naturales', test: s => /\b(ciencias naturales|cs naturales|ciencias para la ciudadania)\b/.test(s) },
+  { id: 'ARTES', label: 'Artes Visuales', test: s => /\b(artes visuales|artes plasticas|educacion artistica)\b/.test(s) },
+  { id: 'MUSICA', label: 'Música', test: s => /\b(musica|educacion musical)\b/.test(s) },
+  { id: 'TECNOLOGIA', label: 'Tecnología', test: s => /\b(tecnologia|educacion tecnologica)\b/.test(s) },
+  { id: 'RELIGION', label: 'Religión', test: s => /\breligion\b/.test(s) },
+  { id: 'FILOSOFIA', label: 'Filosofía', test: s => /\b(filosofia|psicologia educacional)\b/.test(s) },
+  { id: 'DIFERENCIAL_PIE', label: 'Educación Diferencial / PIE', test: s => /\b(diferencial|educacion especial|decreto 170|aula de recursos|nee|nea|tel)\b/.test(s) },
+  { id: 'PARVULOS', label: 'Educación Parvularia', test: s => /\b(parvulo|parvulos|parvularia|prebasica|kinder|prekinder|nt1|nt2|sala cuna)\b/.test(s) },
+  { id: 'UTP', label: 'Jefe/a UTP', test: s => /\b(utp|jefe tecnico|jefa tecnica|unidad tecnico pedagogica|curriculista|evaluador)\b/.test(s) },
+  { id: 'INSPECTOR_GENERAL', label: 'Inspector/a General', test: s => /\binspector general\b|\binspectora general\b/.test(s) },
+  { id: 'CONVIVENCIA', label: 'Encargado/a de Convivencia', test: s => /\bconvivencia escolar\b|\bencargado de convivencia\b|\bencargada de convivencia\b/.test(s) },
+  { id: 'DIRECTOR', label: 'Director/a', test: s => /\b(director|directora|subdirector|subdirectora)\b/.test(s) },
+  { id: 'GENERALISTA_BASICA', label: 'Docente Generalista Básica', test: s => /\b(generalista|profesor basico|profesora basica|educacion general basica|egb|unidocente)\b/.test(s) }
+];
 
-const ESTAMENTOS_ESPECIFICOS_DOCENTE = new Set([
-  'DOCENTE_DIFERENCIAL',
-  'EDUCADORA_PARVULO',
-  'PROFESIONAL_PAE',
-  'DIRECTIVO_UTP'
-]);
-
-const REGEX_ESTAMENTO_VACANTE: Record<string, RegExp> = {
-  DOCENTE_DIFERENCIAL: /\b(diferencial|pie|educacion especial|decreto 170|tel|nea|nee|recurso)\b/i,
-  EDUCADORA_PARVULO: /\b(parvulo|parvularia|prebasica|pre-basica|kinder|prekinder|nt1|nt2|sala cuna|jardin)\b/i,
-  PROFESIONAL_PAE: /\b(psicolog|fonoaudiolog|terapeuta|kinesiolog|trabajador social|asistente social|dupla|pae|convivencia)\b/i,
-  DIRECTIVO_UTP: /\b(utp|jefe tecnico|jefa tecnica|director|directora|subdirector|inspector general|orientador|curriculista|evaluador)\b/i
+const REGLA_ORIENTADOR_CARGO: ReglaCanonica = {
+  id: 'ORIENTADOR',
+  label: 'Orientador/a',
+  test: s => /\b(orientador|orientadora)\b/.test(s)
 };
+
+const REGLAS_CANON_ASISTENTE: ReglaCanonica[] = [
+  { id: 'PSICOLOGO', label: 'Psicólogo/a', test: s => /\b(psicologo|psicologa|psicologia)\b/.test(s) },
+  { id: 'FONOAUDIOLOGO', label: 'Fonoaudiólogo/a', test: s => /\b(fonoaudiologo|fonoaudiologa|fonoaudiologia)\b/.test(s) },
+  { id: 'TRABAJADOR_SOCIAL', label: 'Trabajador/a Social', test: s => /\b(trabajador social|trabajadora social|asistente social|trabajo social)\b/.test(s) },
+  { id: 'TERAPEUTA_OCUPACIONAL', label: 'Terapeuta Ocupacional', test: s => /\bterapeuta ocupacional\b/.test(s) },
+  { id: 'KINESIOLOGO', label: 'Kinesiólogo/a', test: s => /\b(kinesiologo|kinesiologa|kinesiologia)\b/.test(s) },
+  { id: 'PSICOPEDAGOGO', label: 'Psicopedagogo/a', test: s => /\b(psicopedagogo|psicopedagoga|psicopedagogia)\b/.test(s) },
+  { id: 'TECNICO_PARVULOS', label: 'Técnico en Párvulos', test: s => /\b(tecnico en parvulo|tecnico en parvulos|tecnico parvulo|tecnico parvulos|tecnico parvularia|asistente de parvulo|asistente de parvulos)\b/.test(s) },
+  { id: 'TECNICO_AULA_PIE', label: 'Técnico de Aula / PIE', test: s => /\b(tecnico en educacion especial|tecnico diferencial|asistente de aula|asistente pie|tecnico de aula)\b/.test(s) },
+  { id: 'INSPECTOR_PATIO', label: 'Inspector/a de Patio / Paradocente', test: s => /\b(inspector de patio|inspectora de patio|paradocente|inspector educacional|inspectoria)\b/.test(s) },
+  { id: 'AUXILIAR_ASEO', label: 'Auxiliar de Aseo / Servicios', test: s => /\b(auxiliar de aseo|auxiliar de servicio|auxiliar de servicios|auxiliar servicios|personal de aseo|manipuladora)\b/.test(s) },
+  { id: 'ADMINISTRATIVO_SECRETARIA', label: 'Administrativo / Secretaria', test: s => /\b(secretaria|secretario|administrativo|administrativa|asistente administrativo|asistente administrativa)\b/.test(s) },
+  { id: 'BIBLIOTECA_CRA', label: 'Encargado/a CRA / Biblioteca', test: s => /\b(biblioteca|bibliotecario|bibliotecaria|cra)\b/.test(s) },
+  { id: 'INFORMATICA', label: 'Informática / Enlaces / Soporte TI', test: s => /\b(informatico|informatica|soporte|enlaces|computacion|tecnico ti)\b/.test(s) },
+  { id: 'PORTERO_NOCHERO', label: 'Portero / Nochero / Guardia', test: s => /\b(portero|portera|nochero|guardia|rondin|cuidador)\b/.test(s) },
+  { id: 'ENFERMERA_TENS', label: 'Enfermería / TENS', test: s => /\b(enfermera|enfermero|tens|paramedico|tecnico en enfermeria)\b/.test(s) },
+  { id: 'MONITOR_TALLER', label: 'Monitor/a de Taller', test: s => /\b(monitor|monitora)\b/.test(s) }
+];
+
+function extraerCategoriasCanonicas(
+  textos: Array<string | undefined | null>,
+  reglas: ReglaCanonica[]
+): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const raw of textos) {
+    const norm = normalizarTextoSimple(raw);
+    if (!norm) continue;
+    for (const r of reglas) {
+      if (!found.has(r.id) && r.test(norm)) {
+        found.set(r.id, r.label);
+      }
+    }
+  }
+  return found;
+}
 
 export function detectarContradiccionesIntraEscuela(params: {
   vacantesBolsaUnificada: Docente[];
@@ -1062,7 +1042,6 @@ export function detectarContradiccionesIntraEscuela(params: {
     docentesNoVacantes,
     asistentesTerritorio,
     solicitudes,
-    remanentes,
     asignacionesTerritorio,
     colegiosByRbd,
     asignaturasPorCubrirPorVacante,
@@ -1083,20 +1062,20 @@ export function detectarContradiccionesIntraEscuela(params: {
     solicitudesActivasPorDocId.set(s.docenteId, prev);
   }
 
-  const remanentePorDocId = new Map<string, RemanenteItem>();
-  for (const r of remanentes) {
-    remanentePorDocId.set(r.docente.id, r);
-  }
-
-  // Asignaturas actuales por docente y RBD
-  const asigsPorDocRbd = new Map<string, string[]>();
+  // Sumar horas pedagógicas por (rbd, docenteId, asignatura normalizada) y exigir >= 6 HA
+  const horasAsigDocRbd = new Map<string, Map<string, number>>();
   for (const a of asignacionesTerritorio) {
     if (a.periodo !== undefined && a.periodo !== periodoActivo) continue;
     if (!a.docenteId || !a.asignatura) continue;
-    const key = `${a.rbd}__${a.docenteId}`;
-    const prev = asigsPorDocRbd.get(key) || [];
-    if (!prev.includes(a.asignatura)) prev.push(a.asignatura);
-    asigsPorDocRbd.set(key, prev);
+    const norm = normalizarTextoSimple(a.asignatura);
+    if (!norm || REGEX_ASIGNATURA_GENERICA_EXCLUIDA.test(norm)) continue;
+    const docKey = `${a.rbd}__${a.docenteId}`;
+    let mapaAsig = horasAsigDocRbd.get(docKey);
+    if (!mapaAsig) {
+      mapaAsig = new Map<string, number>();
+      horasAsigDocRbd.set(docKey, mapaAsig);
+    }
+    mapaAsig.set(norm, (mapaAsig.get(norm) || 0) + Number(a.horasPedagogicasAula || 0));
   }
 
   interface CandidatoPool {
@@ -1108,38 +1087,30 @@ export function detectarContradiccionesIntraEscuela(params: {
     calidadLabel: string;
     horas: number;
     estadoOrigen: string;
-    estamentoDocente?: string;
-    estamentoAsistente?: string;
-    perfil: { frases: string[]; tokens: Set<string> };
+    categorias: Map<string, string>;
   }
 
   const poolPorRbd = new Map<string, CandidatoPool[]>();
   const addToPool = (item: CandidatoPool) => {
+    if (item.categorias.size === 0) return;
     const arr = poolPorRbd.get(item.rbd) || [];
     arr.push(item);
     poolPorRbd.set(item.rbd, arr);
   };
 
+  // Solo funcionarios REALMENTE declarados Sin Continuidad (NO remanentes activos)
   for (const d of docentesNoVacantes) {
     const sols = (solicitudesActivasPorDocId.get(d.id) || []).filter(
-      s => s.carril === 'NO_CONTINUIDAD_TITULAR' || s.carril === 'HORAS_REMANENTES'
+      s => s.carril === 'NO_CONTINUIDAD_TITULAR'
     );
     const tieneMarcaGdp =
       esPropuestaNoContinuidad(d.propuestaGdp) ||
       esPropuestaNoContinuidad(d.situacionFinalGdp);
-    const rem = remanentePorDocId.get(d.id);
 
-    if (!tieneMarcaGdp && sols.length === 0 && !rem) continue;
+    if (!tieneMarcaGdp && sols.length === 0) continue;
 
-    const origenes: string[] = [];
-    if (sols.some(s => s.carril === 'NO_CONTINUIDAD_TITULAR')) {
-      origenes.push('Cola No Continuidad');
-    } else if (tieneMarcaGdp) {
-      origenes.push('Propuesta GDP No Continuidad');
-    }
-    if (sols.some(s => s.carril === 'HORAS_REMANENTES') || rem) {
-      origenes.push(rem ? `Horas Remanentes (+${rem.horasRemanentes}h)` : 'Horas Remanentes');
-    }
+    const estadoOrigen =
+      sols.length > 0 ? 'Cola No Continuidad' : 'Propuesta GDP No Continuidad';
 
     const desg = calcularDesgloseTitularContrata(d);
     const cat = clasificarCalidadContractual({
@@ -1156,13 +1127,25 @@ export function detectarContradiccionesIntraEscuela(params: {
         ? 'Reemplazante'
         : 'Contrata';
 
-    const asigsActuales = asigsPorDocRbd.get(`${d.rbd}__${d.id}`) || [];
-    const textosPerfil = [
-      d.asignaturaPrincipal,
-      d.cargoInstitucional,
-      d.funcionPrincipal,
-      ...asigsActuales
-    ];
+    // Asignaturas reales con >= 6 HA
+    const asigsFuertes: string[] = [];
+    const mapaAsig = horasAsigDocRbd.get(`${d.rbd}__${d.id}`);
+    if (mapaAsig) {
+      for (const [normAsig, totalHa] of mapaAsig.entries()) {
+        if (totalHa >= 6) {
+          asigsFuertes.push(normAsig);
+        }
+      }
+    }
+
+    const textosCargo = [d.asignaturaPrincipal, d.cargoInstitucional, d.funcionPrincipal];
+    const categorias = extraerCategoriasCanonicas(
+      [...textosCargo, ...asigsFuertes],
+      REGLAS_CANON_DOCENTE
+    );
+    // Orientador solo desde cargo/función declarada (nunca desde 1-2h de aula)
+    const orientadorCargo = extraerCategoriasCanonicas(textosCargo, [REGLA_ORIENTADOR_CARGO]);
+    for (const [k, v] of orientadorCargo.entries()) categorias.set(k, v);
 
     addToPool({
       id: d.id,
@@ -1172,9 +1155,8 @@ export function detectarContradiccionesIntraEscuela(params: {
       run: d.run,
       calidadLabel,
       horas: Number(d.horasContrato || 0),
-      estadoOrigen: origenes.join(' · '),
-      estamentoDocente: d.estamento,
-      perfil: extraerFrasesYTokens(textosPerfil)
+      estadoOrigen,
+      categorias
     });
   }
 
@@ -1204,6 +1186,12 @@ export function detectarContradiccionesIntraEscuela(params: {
         ? 'Reemplazo'
         : 'Plazo Fijo';
 
+    // Asistentes: estrictamente por cargo específico (NUNCA por estamento amplio)
+    const categorias = extraerCategoriasCanonicas(
+      [a.cargoFuncion, a.descripcionFuncionGdp],
+      REGLAS_CANON_ASISTENTE
+    );
+
     addToPool({
       id: a.id,
       rbd: a.rbd,
@@ -1214,8 +1202,7 @@ export function detectarContradiccionesIntraEscuela(params: {
       horas: Number(a.horasContrato || 0),
       estadoOrigen:
         solsAst.length > 0 ? 'Cola AA.EE. Ley 21.109' : 'Propuesta GDP AA.EE.',
-      estamentoAsistente: a.estamento,
-      perfil: extraerFrasesYTokens([a.cargoFuncion, a.descripcionFuncionGdp])
+      categorias
     });
   }
 
@@ -1233,19 +1220,29 @@ export function detectarContradiccionesIntraEscuela(params: {
       ? 'ASISTENTE'
       : 'DOCENTE';
     const est = colegiosByRbd.get(v.rbd);
-    const resumenAsig = esVacanteAsistente
-      ? undefined
-      : asignaturasPorCubrirPorVacante.get(v.id);
-    const directasTextos = (resumenAsig?.directas || []).map(d => d.asignatura);
 
-    const textosVacante = [
-      v.asignaturaPrincipal,
-      v.cargoInstitucional,
-      v.funcionPrincipal,
-      ...directasTextos
-    ];
-    const perfilVacante = extraerFrasesYTokens(textosVacante);
-    const textoPlanoVacante = normalizarTextoSimple(textosVacante.join(' '));
+    let catsVacante: Map<string, string>;
+    if (esVacanteAsistente) {
+      catsVacante = extraerCategoriasCanonicas(
+        [v.asignaturaPrincipal, v.cargoInstitucional],
+        REGLAS_CANON_ASISTENTE
+      );
+    } else {
+      const resumenAsig = asignaturasPorCubrirPorVacante.get(v.id);
+      const directasFuertes = (resumenAsig?.directas || [])
+        .filter(d => d.horasPedagogicas >= 6 && !REGEX_ASIGNATURA_GENERICA_EXCLUIDA.test(normalizarTextoSimple(d.asignatura)))
+        .map(d => d.asignatura);
+      const textosCargoVac = [v.asignaturaPrincipal, v.cargoInstitucional, v.funcionPrincipal];
+      catsVacante = extraerCategoriasCanonicas(
+        [...textosCargoVac, ...directasFuertes],
+        REGLAS_CANON_DOCENTE
+      );
+      const orientVac = extraerCategoriasCanonicas(textosCargoVac, [REGLA_ORIENTADOR_CARGO]);
+      for (const [k, val] of orientVac.entries()) catsVacante.set(k, val);
+    }
+
+    if (catsVacante.size === 0) continue;
+
     const vacanteTitulo =
       (v.asignaturaPrincipal || v.cargoInstitucional || `${v.nombres} ${v.apellidos}`)
         .trim() || 'Vacante sin título';
@@ -1254,28 +1251,14 @@ export function detectarContradiccionesIntraEscuela(params: {
       if (c.tipoPersonal !== tipoVac) continue;
       if (c.id === v.id) continue;
 
-      let motivo: string | null = null;
-      if (tipoVac === 'ASISTENTE') {
-        if (c.estamentoAsistente && v.funcionPrincipal === c.estamentoAsistente) {
-          motivo = `Mismo estamento AA.EE. (${ETIQUETAS_ESTAMENTO_ASISTENTE[c.estamentoAsistente as EstamentoAsistente]?.label || c.estamentoAsistente})`;
-        } else {
-          motivo = buscarCoincidenciaTextual(c.perfil, perfilVacante);
-        }
-      } else {
-        motivo = buscarCoincidenciaTextual(c.perfil, perfilVacante);
-        if (
-          !motivo &&
-          c.estamentoDocente &&
-          ESTAMENTOS_ESPECIFICOS_DOCENTE.has(c.estamentoDocente)
-        ) {
-          const rx = REGEX_ESTAMENTO_VACANTE[c.estamentoDocente];
-          if (rx && rx.test(textoPlanoVacante)) {
-            motivo = `Mismo estamento (${etiquetaEstamentoDocente(c.estamentoDocente).label})`;
-          }
+      let etiquetaCoincidente: string | null = null;
+      for (const [catId, catLabel] of c.categorias.entries()) {
+        if (catsVacante.has(catId)) {
+          etiquetaCoincidente = catLabel;
+          break;
         }
       }
-
-      if (!motivo) continue;
+      if (!etiquetaCoincidente) continue;
 
       const key = `${v.id}__${c.id}`;
       if (vistos.has(key)) continue;
@@ -1296,7 +1279,7 @@ export function detectarContradiccionesIntraEscuela(params: {
         funcionarioCalidad: c.calidadLabel,
         funcionarioHoras: c.horas,
         funcionarioEstadoOrigen: c.estadoOrigen,
-        motivoCoincidencia: motivo
+        motivoCoincidencia: `Misma especialidad/cargo exacto: ${etiquetaCoincidente}`
       };
 
       lista.push(item);

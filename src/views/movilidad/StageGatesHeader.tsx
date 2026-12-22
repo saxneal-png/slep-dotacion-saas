@@ -66,9 +66,12 @@ export interface StageGatesHeaderProps {
   };
   consolidacionDeshabilitada: boolean;
   tooltipConsolidacion: string;
-  vistaInternaMesa: 'la_mesa' | 'tablero' | 'analisis_no_continuidad' | 'registro_movimientos' | 'solicitudes_nomina';
+  vistaInternaMesa: 'cola_personas' | 'cupos_vacantes' | 'movimientos_escenario' | 'la_mesa' | 'tablero' | 'analisis_no_continuidad' | 'registro_movimientos' | 'solicitudes_nomina';
   casosNoContinuidadCount: number;
-  onCambiarVistaInterna: (vista: 'la_mesa' | 'tablero' | 'analisis_no_continuidad' | 'registro_movimientos' | 'solicitudes_nomina') => void;
+  colaEsperandoCount?: number;
+  cuposLibresCount?: number;
+  movimientosEscenarioCount?: number;
+  onCambiarVistaInterna: (vista: 'cola_personas' | 'cupos_vacantes' | 'movimientos_escenario' | 'la_mesa' | 'tablero' | 'analisis_no_continuidad' | 'registro_movimientos' | 'solicitudes_nomina') => void;
   onSelectSubTabCola: (tab: SubTabCol1) => void;
   onAbrirNuevoEscenario: () => void;
   onAbrirClonarEscenario: () => void;
@@ -108,6 +111,9 @@ export const StageGatesHeader: React.FC<StageGatesHeaderProps> = ({
   tooltipConsolidacion,
   vistaInternaMesa,
   casosNoContinuidadCount,
+  colaEsperandoCount,
+  cuposLibresCount,
+  movimientosEscenarioCount,
   onCambiarVistaInterna,
   onSelectSubTabCola,
   onAbrirNuevoEscenario,
@@ -680,77 +686,130 @@ export const StageGatesHeader: React.FC<StageGatesHeaderProps> = ({
         </div>
       )}
 
-      {/* ══ Fila 3: Navegación de Vistas + Alerta Andon Intra-Escuela ══ */}
+      {/* ══ Fila 3: Navegación Principal (3 pasos claros) + Herramientas Secundarias ══ */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200/80">
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* 3 vistas principales */}
           <button
             type="button"
-            onClick={() => onCambiarVistaInterna('la_mesa')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
-              vistaInternaMesa === 'la_mesa'
+            onClick={() => onCambiarVistaInterna('cola_personas')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black transition-all ${
+              vistaInternaMesa === 'cola_personas'
                 ? 'bg-indigo-600 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                : 'bg-indigo-50 text-indigo-900 border border-indigo-200 hover:bg-indigo-100'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Vista Guiada</span>
+            <span>1. Cola de Personas</span>
+            {colaEsperandoCount !== undefined && (
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-black tabular-nums ${
+                  vistaInternaMesa === 'cola_personas'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-indigo-200 text-indigo-950'
+                }`}
+              >
+                {colaEsperandoCount}
+              </span>
+            )}
           </button>
+
+          <button
+            type="button"
+            onClick={() => onCambiarVistaInterna('cupos_vacantes')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black transition-all ${
+              vistaInternaMesa === 'cupos_vacantes'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'bg-amber-50 text-amber-950 border border-amber-200 hover:bg-amber-100'
+            }`}
+          >
+            <span>2. Cupos / Vacantes</span>
+            {cuposLibresCount !== undefined && (
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-black tabular-nums ${
+                  vistaInternaMesa === 'cupos_vacantes'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-amber-200 text-amber-950'
+                }`}
+              >
+                {cuposLibresCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onCambiarVistaInterna('movimientos_escenario')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-black transition-all ${
+              vistaInternaMesa === 'movimientos_escenario'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'bg-emerald-50 text-emerald-950 border border-emerald-200 hover:bg-emerald-100'
+            }`}
+          >
+            <span>3. Movimientos</span>
+            {movimientosEscenarioCount !== undefined && (
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-black tabular-nums ${
+                  vistaInternaMesa === 'movimientos_escenario'
+                    ? 'bg-white/25 text-white'
+                    : 'bg-emerald-200 text-emerald-950'
+                }`}
+              >
+                {movimientosEscenarioCount}
+              </span>
+            )}
+          </button>
+
+          <span className="h-5 w-px bg-slate-300 mx-0.5 hidden sm:inline-block" />
+
+          {/* Vistas secundarias */}
           <button
             type="button"
             onClick={() => onCambiarVistaInterna('tablero')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-all ${
               vistaInternaMesa === 'tablero'
-                ? 'bg-slate-900 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                ? 'bg-slate-900 text-white'
+                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
             }`}
+            title="Vista clásica de 3 columnas (permite armar paquetes multi-escuela)"
           >
-            <Layers className="w-3.5 h-3.5" />
-            <span>Tablero de Calce</span>
+            <Layers className="w-3 h-3" />
+            <span>3 Columnas</span>
           </button>
           <button
             type="button"
             onClick={() => onCambiarVistaInterna('analisis_no_continuidad')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-all ${
               vistaInternaMesa === 'analisis_no_continuidad'
-                ? 'bg-rose-700 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-700 hover:bg-rose-50 hover:text-rose-800'
+                ? 'bg-rose-700 text-white'
+                : 'bg-slate-100 text-slate-600 hover:bg-rose-50 hover:text-rose-800'
             }`}
           >
-            <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>No Continuidad</span>
-            <span
-              className={`px-1.5 py-0.2 rounded-full text-[10px] font-black tabular-nums ${
-                vistaInternaMesa === 'analisis_no_continuidad'
-                  ? 'bg-white/20 text-white'
-                  : 'bg-rose-100 text-rose-800'
-              }`}
-            >
-              {casosNoContinuidadCount}
-            </span>
+            <FileSpreadsheet className="w-3 h-3" />
+            <span>No Continuidad ({casosNoContinuidadCount})</span>
           </button>
           <button
             type="button"
             onClick={() => onCambiarVistaInterna('registro_movimientos')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-all ${
               vistaInternaMesa === 'registro_movimientos'
-                ? 'bg-teal-700 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-700 hover:bg-teal-50 hover:text-teal-900'
+                ? 'bg-teal-700 text-white'
+                : 'bg-slate-100 text-slate-600 hover:bg-teal-50 hover:text-teal-900'
             }`}
           >
-            <History className="w-3.5 h-3.5" />
-            <span>Movimientos</span>
+            <History className="w-3 h-3" />
+            <span>Auditoría</span>
           </button>
           <button
             type="button"
             onClick={() => onCambiarVistaInterna('solicitudes_nomina')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-bold transition-all ${
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-all ${
               vistaInternaMesa === 'solicitudes_nomina'
-                ? 'bg-purple-800 text-white shadow-xs'
-                : 'bg-slate-100 text-slate-700 hover:bg-purple-50 hover:text-purple-900'
+                ? 'bg-purple-800 text-white'
+                : 'bg-slate-100 text-slate-600 hover:bg-purple-50 hover:text-purple-900'
             }`}
           >
-            <Scale className="w-3.5 h-3.5" />
-            <span>Solicitudes Nómina</span>
+            <Scale className="w-3 h-3" />
+            <span>Solicitudes</span>
           </button>
         </div>
 
@@ -759,7 +818,7 @@ export const StageGatesHeader: React.FC<StageGatesHeaderProps> = ({
             type="button"
             onClick={onAbrirContradicciones}
             className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-[11px] font-black bg-amber-100 hover:bg-amber-200 text-amber-950 border border-amber-400 shadow-xs transition-colors tabular-nums"
-            title="Escuelas que declararon una vacante/necesidad y al mismo tiempo dejaron sin continuidad o disponible a un funcionario del mismo perfil"
+            title="Escuelas que declararon una vacante/necesidad y al mismo tiempo dejaron sin continuidad a un funcionario del mismo perfil exacto"
           >
             <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
             <span>{contradiccionesIntraEscuelaCount} alertas intra-escuela</span>
