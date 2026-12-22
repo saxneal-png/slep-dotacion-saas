@@ -1857,6 +1857,10 @@ const MesaMovilidadWorkspace: React.FC<MesaMovilidadViewProps & { rol: RolId; fl
           propuestas={propuestas}
           propuestasPorVacanteId={propuestasPorVacanteId}
           propuestasPorDocenteId={propuestasPorDocenteId}
+          asignaturasPorCubrirPorVacante={asignaturasPorCubrirPorVacante}
+          asignacionesTerritorio={asignacionesTerritorio}
+          periodoActivo={periodoActivo}
+          contradiccionesPorVacanteId={contradiccionesIntraEscuela.porVacanteId}
           puedeCalzarRapido={puedeCalzarRapido}
           operacionEnCurso={operacionEnCurso}
           onAsignar={handleCalzarDirecto}
