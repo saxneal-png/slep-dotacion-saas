@@ -48,6 +48,7 @@ export const CATALOGO_PERMISOS: ModuloPermiso[] = [
   { id: 'cartera', nombre: 'Cartera Territorial', descripcion: 'Cartera de colegios y reasignación de asesores', grupo: 'territorial', acciones: ['ver', 'editar'] },
   { id: 'consolidador', nombre: 'Consolidado Master', descripcion: 'Consolidado territorial de dotación e inconsistencias', grupo: 'territorial', acciones: ['ver', 'exportar'] },
   { id: 'estadisticas', nombre: 'Estadísticas', descripcion: 'Indicadores y estadísticas de horas', grupo: 'territorial', acciones: ['ver', 'exportar'] },
+  { id: 'auditor_conciliacion', nombre: 'Auditor y Conciliador (Solo Lectura)', descripcion: 'Cruce mensual Excel RR. HH. vs. SaaS 2027 sin modificar tablas productivas', grupo: 'territorial', acciones: ['ver', 'exportar'] },
   { id: 'monitoreo_actividad', nombre: 'Actividad en Tiempo Real', descripcion: 'Visualización de usuarios y escuelas activas en la plataforma', grupo: 'territorial', acciones: ['ver'] },
   { id: 'mesa_movilidad', nombre: 'Mesa de Movilidad Territorial', descripcion: 'Simulación de calces, vacantes NN y movilidad docente (solo nivel central)', grupo: 'territorial', acciones: ['ver', 'crear', 'editar', 'eliminar', 'ejecutar'], critico: true },
   { id: 'solicitudes_dotacion', nombre: 'Solicitudes y Sanción GDP / Art. 69', descripcion: 'Revisión técnica UATP (Editar) y sanción definitiva GDP (Ejecutar) sobre aumentos, disminuciones, no continuidad y Art. 69', grupo: 'territorial', acciones: ['ver', 'editar', 'ejecutar'], critico: true },
@@ -115,7 +116,7 @@ const todo = (...mods: string[]): PermisoKey[] =>
 const solo = (accion: AccionPermiso, ...mods: string[]): PermisoKey[] =>
   mods.filter(id => getModulo(id)?.acciones.includes(accion)).map(id => k(id, accion));
 
-const MODS_TERRITORIAL = ['colegios_asesorados', 'cartera', 'consolidador', 'estadisticas'];
+const MODS_TERRITORIAL = ['colegios_asesorados', 'cartera', 'consolidador', 'estadisticas', 'auditor_conciliacion'];
 const MODS_ESTABLECIMIENTO = ['workflow', 'salas_sae', 'curriculum', 'planes_estudio', 'docentes', 'necesidades_docentes', 'asistentes', 'pie', 'balanza', 'jardin_vtf'];
 const MODS_DATOS = ['sige', 'analizador', 'matriz_excel', 'establecimiento_slep', 'centro_descargas', 'planillas_dep'];
 
@@ -160,6 +161,7 @@ export const PERMISOS_POR_DEFECTO: Record<RolId, PermisoKey[]> = {
     k('colegios_asesorados', 'ver'),
     k('consolidador', 'ver'), k('consolidador', 'exportar'),
     k('estadisticas', 'ver'), k('estadisticas', 'exportar'),
+    k('auditor_conciliacion', 'ver'), k('auditor_conciliacion', 'exportar'),
     k('mesa_movilidad', 'ver'), k('mesa_movilidad', 'crear'), k('mesa_movilidad', 'editar'),
     ...todo('solicitudes_dotacion', 'gdp_validador'),
     ...solo('ver', ...MODS_ESTABLECIMIENTO),
@@ -226,7 +228,7 @@ export const ROLES_SOLO_NIVEL_CENTRAL: RolId[] = [
 ];
 
 /** Módulos estrictamente invisibles y prohibidos para roles de establecimiento. */
-export const MODULOS_INVISIBLES_ESTABLECIMIENTO = new Set(['mesa_movilidad', 'solicitudes_dotacion', 'gdp_validador']);
+export const MODULOS_INVISIBLES_ESTABLECIMIENTO = new Set(['mesa_movilidad', 'solicitudes_dotacion', 'gdp_validador', 'auditor_conciliacion']);
 
 /**
  * Normaliza un conjunto de permisos aplicando las reglas de dependencia:

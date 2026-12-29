@@ -135,6 +135,7 @@ export const Header: React.FC<HeaderProps> = ({
   ];
 
   const modulosDetallados = [
+    { id: 'auditor_conciliacion', label: 'Auditor y Conciliador (Solo Lectura)', icon: Scale, desc: 'Cruce Excel RR. HH. vs. SaaS 2027' },
     { id: 'planes_estudio', label: 'Catálogo de Planes & EPJA 2024', icon: BookOpen, desc: 'Matrices MINEDUC y Dto. 10/2022' },
     { id: 'sige', label: 'Ingesta SIGE (MINEDUC)', icon: FileUp, desc: 'Carga de nóminas oficiales' },
     { id: 'pie', label: 'Auditoría PIE (Dec. 170)', icon: PieChart, desc: 'Cuadre horas diferencial y PAE' },

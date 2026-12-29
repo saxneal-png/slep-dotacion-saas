@@ -22,6 +22,7 @@ const ConsolidacionTerritorialView = React.lazy(() => import('./views/Consolidac
 const SigeIngestaView = React.lazy(() => import('./views/SigeIngestaView').then(m => ({ default: m.SigeIngestaView })));
 const ColegioWorkspaceView = React.lazy(() => import('./views/ColegioWorkspaceView').then(m => ({ default: m.ColegioWorkspaceView })));
 const AnalizadorDotacionView = React.lazy(() => import('./views/AnalizadorDotacionView').then(m => ({ default: m.AnalizadorDotacionView })));
+const AuditorConciliacionView = React.lazy(() => import('./views/AuditorConciliacionView').then(m => ({ default: m.AuditorConciliacionView })));
 const EstadisticasView = React.lazy(() => import('./views/EstadisticasView').then(m => ({ default: m.EstadisticasView })));
 const PlanesEstudioView = React.lazy(() => import('./views/PlanesEstudioView').then(m => ({ default: m.PlanesEstudioView })));
 const AsistentesDotacionView = React.lazy(() => import('./views/AsistentesDotacionView').then(m => ({ default: m.AsistentesDotacionView })));
@@ -1793,6 +1794,16 @@ export const App: React.FC = () => {
             diagnosticos={diagnosticosColegiosPermitidos}
             onImportarCarteraSlep={handleImportarCarteraSlep}
             onGuardarColegio={handleGuardarColegio}
+          />
+        )}
+
+        {vistaActiva === 'auditor_conciliacion' && (
+          <AuditorConciliacionView
+            colegios={colegiosPermitidos}
+            docentes={docentesScope}
+            asistentes={asistentesScope}
+            periodoActivo={periodoActivo}
+            usuarioNombre={session?.usuario?.nombreCompleto}
           />
         )}
 
