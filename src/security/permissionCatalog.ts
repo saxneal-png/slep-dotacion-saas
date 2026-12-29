@@ -261,6 +261,7 @@ export const PERMISO_POR_VISTA: Record<string, PermisoKey> = {
   cartera: 'cartera.ver',
   consolidador: 'consolidador.ver',
   estadisticas: 'estadisticas.ver',
+  auditor_conciliacion: 'auditor_conciliacion.ver',
   mesa_movilidad: 'mesa_movilidad.ver',
   workflow: 'workflow.ver',
   salas_sae: 'salas_sae.ver',
