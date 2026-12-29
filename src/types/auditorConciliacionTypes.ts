@@ -403,6 +403,7 @@ export interface ResumenAsistentesConciliacion {
 export interface OpcionesConciliacion {
   dependenciasIncluidas: DependenciaExcel[];
   soloColegiosEscolares89: boolean;
+  incluirSlepAdminCentral: boolean;
   fechaCorteVencimiento: string; // por defecto '2026-12-31'
 }
 

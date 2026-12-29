@@ -116,6 +116,8 @@ export const AuditorConciliacionView: React.FC<AuditorConciliacionViewProps> = (
     }
   }, [excelBuffer, datosEstablecimientos, manualOverrides]);
 
+  const incluirSlepAdminCentral = dependenciasIncluidas.includes('SLEP_ADMIN_CENTRAL');
+
   const resultado: ResultadoConciliacionCompleto | null = useMemo(() => {
     if (!excelParsed) return null;
     return ejecutarConciliacionDotacion({
@@ -126,10 +128,11 @@ export const AuditorConciliacionView: React.FC<AuditorConciliacionViewProps> = (
       opciones: {
         dependenciasIncluidas,
         soloColegiosEscolares89: solo89Colegios,
+        incluirSlepAdminCentral,
         fechaCorteVencimiento: '2026-12-31'
       }
     });
-  }, [excelParsed, datosEstablecimientos, datosDocentes, datosAsistentes, dependenciasIncluidas, solo89Colegios]);
+  }, [excelParsed, datosEstablecimientos, datosDocentes, datosAsistentes, dependenciasIncluidas, solo89Colegios, incluirSlepAdminCentral]);
 
   const handleArchivoSeleccionado = async (file: File | undefined) => {
     if (!file) return;
@@ -415,6 +418,26 @@ export const AuditorConciliacionView: React.FC<AuditorConciliacionViewProps> = (
                 />
                 Solo colegios escolares (sin VTF)
               </label>
+              <label
+                className={`inline-flex items-center gap-1.5 ml-2 px-2 py-0.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                  incluirSlepAdminCentral
+                    ? 'bg-indigo-50 text-indigo-800 border-indigo-300'
+                    : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+                title="Incluir o excluir a los docentes de Administración Central SLEP (centro de costo SLEP 39T) en todas las sumas y totales"
+              >
+                <input
+                  type="checkbox"
+                  checked={incluirSlepAdminCentral}
+                  onChange={() => toggleDependencia('SLEP_ADMIN_CENTRAL')}
+                  className="rounded border-slate-300"
+                />
+                Incluir Admin. Central SLEP (T39)
+                <span className="font-mono text-[10px] opacity-80">
+                  ({resultado.cabeceraExcel.conteoPorDependencia.SLEP_ADMIN_CENTRAL.filas} ·{' '}
+                  {resultado.cabeceraExcel.conteoPorDependencia.SLEP_ADMIN_CENTRAL.horas} h)
+                </span>
+              </label>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -493,6 +516,12 @@ export const AuditorConciliacionView: React.FC<AuditorConciliacionViewProps> = (
               <div>
                 <h2 className="text-sm font-black uppercase tracking-wider text-slate-800">
                   Puente de Conciliación Docente ({resultado.totalColegiosEvaluados} establecimientos)
+                  {incluirSlepAdminCentral && (
+                    <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-black bg-indigo-100 text-indigo-800 border border-indigo-300 normal-case tracking-normal">
+                      Incluye SLEP Admin. Central T39 (+
+                      {resultado.cabeceraExcel.conteoPorDependencia.SLEP_ADMIN_CENTRAL.horas} h)
+                    </span>
+                  )}
                 </h2>
                 <p className="text-xs text-slate-500">
                   Excel Real → Taxonomía mutuamente excluyente → SaaS Real · Separado del bloque de Vacantes NN / Por

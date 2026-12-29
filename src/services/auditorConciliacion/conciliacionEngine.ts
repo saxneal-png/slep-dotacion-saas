@@ -151,13 +151,26 @@ export interface EjecutarConciliacionParams {
 export function ejecutarConciliacionDotacion(
   params: EjecutarConciliacionParams
 ): ResultadoConciliacionCompleto {
+  const incluirSlepAdminCentral =
+    params.opciones?.incluirSlepAdminCentral ??
+    (params.opciones?.dependenciasIncluidas?.includes('SLEP_ADMIN_CENTRAL') ?? false);
+
+  const depsBase: DependenciaExcel[] = params.opciones?.dependenciasIncluidas
+    ? [...params.opciones.dependenciasIncluidas]
+    : ['EDUCACION'];
+  const depsSet = new Set<DependenciaExcel>(depsBase);
+  if (incluirSlepAdminCentral) {
+    depsSet.add('SLEP_ADMIN_CENTRAL');
+  } else {
+    depsSet.delete('SLEP_ADMIN_CENTRAL');
+  }
+
   const opciones: OpcionesConciliacion = {
-    dependenciasIncluidas: params.opciones?.dependenciasIncluidas || ['EDUCACION'],
+    dependenciasIncluidas: Array.from(depsSet),
     soloColegiosEscolares89: params.opciones?.soloColegiosEscolares89 ?? true,
+    incluirSlepAdminCentral,
     fechaCorteVencimiento: params.opciones?.fechaCorteVencimiento || '2026-12-31'
   };
-
-  const depsSet = new Set<DependenciaExcel>(opciones.dependenciasIncluidas);
 
   // Mapa de establecimientos (con RBD canónico)
   const estMap = new Map<string, Establecimiento>();
@@ -548,7 +561,9 @@ export function ejecutarConciliacionDotacion(
       detalleCausa = `RUN presente en ambos sistemas pero en distinto RBD (Excel: ${[...rbdsE].join(', ')} / SaaS: ${[...rbdsS].join(', ')}).`;
     } else if (tieneAnonExcel) {
       causaRaiz = 'ANOMALIA_FUENTE_EXCEL';
-      detalleCausa = esSinRbd
+      detalleCausa = t.rbd.startsWith('SIN_RBD:SLEP')
+        ? 'Docente técnico de Administración Central SLEP (T39), sin RBD escolar.'
+        : esSinRbd
         ? 'Centro de costo en Excel pendiente de mapeo a RBD o Sin Asignar.'
         : 'Financiamiento en Excel sin mapeo canónico.';
     } else if (t.horasSaasReal === 0 && t.horasExcel > 0) {
@@ -586,14 +601,18 @@ export function ejecutarConciliacionDotacion(
       sAsisRegs[0]?.nombreCompleto ||
       t.runNormalizado;
 
+    const esSlepT39 = t.rbd.startsWith('SIN_RBD:SLEP');
+    const nombreColegio = est?.nombre || (esSlepT39 ? 'SLEP Administración Central (T39)' : t.filasExcel[0]?.centroCosto || t.rbd);
+    const comunaColegio = est?.comuna || (esSlepT39 ? 'Nivel Central' : '');
+
     const item: BrechaNominaItem = {
       id: `${t.runNormalizado}|${t.rbd}|${t.financiamiento}`,
       runNormalizado: t.runNormalizado,
       nombre,
       rbd: t.rbd,
-      colegioNombre: est?.nombre || t.filasExcel[0]?.centroCosto || t.rbd,
-      comuna: est?.comuna || '',
-      tipoEstablecimiento: est?.tipo || 'ESCUELA',
+      colegioNombre: nombreColegio,
+      comuna: comunaColegio,
+      tipoEstablecimiento: est?.tipo || (esSlepT39 ? 'ADMIN_CENTRAL' : 'ESCUELA'),
       estamento: 'DOCENTE',
       financiamiento: t.financiamiento,
       horasExcel: t.horasExcel,
@@ -716,11 +735,12 @@ export function ejecutarConciliacionDotacion(
     const hrsExAsis = round2(eAsisRbd.reduce((s, x) => s + x.horas, 0));
     const hrsSaAsis = round2(sAsisRbd.reduce((s, x) => s + x.horasContrato, 0));
 
+    const esSlepT39Rbd = rbd.startsWith('SIN_RBD:SLEP');
     porColegio.push({
       rbd,
-      nombre: est?.nombre || eDocRbd[0]?.centroCosto || rbd,
-      comuna: est?.comuna || '',
-      tipo: est?.tipo || 'ESCUELA',
+      nombre: est?.nombre || (esSlepT39Rbd ? 'SLEP Administración Central (T39)' : eDocRbd[0]?.centroCosto || rbd),
+      comuna: est?.comuna || (esSlepT39Rbd ? 'Nivel Central' : ''),
+      tipo: est?.tipo || (esSlepT39Rbd ? 'ADMIN_CENTRAL' : 'ESCUELA'),
       horasExcelDocentes: hrsExDoc,
       runsExcelDocentes: new Set(eDocRbd.map(x => x.runNormalizado)).size,
       filasExcelDocentes: eDocRbd.length,

@@ -438,7 +438,27 @@ describe('Auditor Conciliador — Golden Checks Excel Real Noviembre 2026', () =
       });
       expect(res.residuoNoExplicadoGlobal).toBe(0);
       expect(res.totalColegiosEvaluados).toBe(89);
+      expect(res.docentesExcelHoras).toBe(73865);
       for (const c of res.porColegio) {
+        expect(c.residuoNoExplicado).toBe(0);
+      }
+
+      // Incluyendo docentes de Administración Central SLEP (T39): +18 reg / +792 h = 74.657 h
+      const resConT39 = ejecutarConciliacionDotacion({
+        excelParsed: parsed,
+        establecimientos: ESTABLECIMIENTOS_BASE,
+        docentes: [],
+        asistentes: [],
+        opciones: { incluirSlepAdminCentral: true }
+      });
+      expect(resConT39.residuoNoExplicadoGlobal).toBe(0);
+      expect(resConT39.docentesExcelFilas).toBe(3598 + 18);
+      expect(resConT39.docentesExcelRuns).toBe(1901 + 18);
+      expect(resConT39.docentesExcelHoras).toBe(73865 + 792);
+      expect(
+        resConT39.porColegio.some(c => c.rbd === 'SIN_RBD:SLEP 39T' && c.horasExcelDocentes === 792)
+      ).toBe(true);
+      for (const c of resConT39.porColegio) {
         expect(c.residuoNoExplicado).toBe(0);
       }
     }
