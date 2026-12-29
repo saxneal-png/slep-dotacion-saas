@@ -139,6 +139,7 @@ export async function generarWorkbookAuditoria(
   const ws3 = wb.addWorksheet('Nomina_Brechas_Docentes');
   ws3.addRow([
     'RUN', 'Nombre', 'RBD', 'Establecimiento', 'Comuna', 'Financiamiento',
+    'Calidad Excel (Pred.)', 'Calidad SaaS (Pred.)',
     'Horas Excel', 'Horas SaaS Real', 'Delta (SaaS - Excel)', '|Delta|',
     'Causa Raíz', 'Prioridad', 'Detalle Causa', 'Vence <= 2026-12-31', 'Fecha Término Excel',
     '>44h Excel', '>44h SaaS', 'Multi-Colegio', 'Cruce Tabla', 'Híbrido',
@@ -154,6 +155,8 @@ export async function generarWorkbookAuditoria(
       it.colegioNombre,
       it.comuna,
       ETIQUETAS_FINANCIAMIENTO[it.financiamiento],
+      it.calidadContractualExcel || '',
+      it.calidadContractualSaas || '',
       it.horasExcel,
       it.horasSaasReal,
       it.delta,
@@ -192,6 +195,8 @@ export async function generarWorkbookAuditoria(
       it.colegioNombre,
       it.comuna,
       ETIQUETAS_FINANCIAMIENTO[it.financiamiento],
+      it.calidadContractualExcel || '',
+      it.calidadContractualSaas || '',
       it.horasExcel,
       ETIQUETAS_CAUSA_RAIZ[it.causaRaiz].etiqueta,
       it.venceEn2026 ? 'SI' : 'NO',
@@ -344,6 +349,7 @@ export function generarNominaCsvLatam(
 ): string {
   const header = [
     'RUN', 'Nombre', 'RBD', 'Establecimiento', 'Comuna', 'Financiamiento',
+    'Calidad_Excel', 'Calidad_SaaS',
     'Horas_Excel', 'Horas_SaaS_Real', 'Delta', 'Delta_Abs',
     'Causa_Raiz', 'Prioridad', 'Vence_2026', 'Fecha_Termino',
     'Supera_44h_Excel', 'Supera_44h_SaaS', 'Cruce_Tabla', 'Hibrido',
@@ -360,6 +366,8 @@ export function generarNominaCsvLatam(
         it.colegioNombre,
         it.comuna,
         ETIQUETAS_FINANCIAMIENTO[it.financiamiento],
+        it.calidadContractualExcel || '',
+        it.calidadContractualSaas || '',
         String(it.horasExcel).replace('.', ','),
         String(it.horasSaasReal).replace('.', ','),
         String(it.delta).replace('.', ','),

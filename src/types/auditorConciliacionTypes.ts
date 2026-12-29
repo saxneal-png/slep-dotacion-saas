@@ -256,6 +256,8 @@ export interface BrechaNominaItem {
   estadoRun: EstadoRunClasificacion;
   horasExcelTotalRbd: number;
   horasSaasRealTotalRbd: number;
+  calidadContractualExcel: string | null;
+  calidadContractualSaas: string | null;
   filasExcel: FilaContratoExcel[];
   registrosSaasDocentes: ClasificacionRegistroSaas[];
   registrosSaasAsistentes: ClasificacionRegistroSaas[];

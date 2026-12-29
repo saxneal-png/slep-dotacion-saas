@@ -48,6 +48,24 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+function obtenerCalidadPredominante(entries: { label: string; horas: number }[]): string | null {
+  const byLabel = new Map<string, number>();
+  for (const e of entries) {
+    const label = (e.label || '').trim();
+    if (!label) continue;
+    byLabel.set(label, (byLabel.get(label) || 0) + (e.horas > 0 ? e.horas : 1));
+  }
+  let bestLabel: string | null = null;
+  let bestHrs = -1;
+  for (const [label, hrs] of byLabel) {
+    if (hrs > bestHrs) {
+      bestHrs = hrs;
+      bestLabel = label;
+    }
+  }
+  return bestLabel;
+}
+
 function esColegioEscolar(est: Establecimiento): boolean {
   const tipo = String(est.tipo || '').toUpperCase();
   const perfil = String(est.tipoPerfil || '').toUpperCase();
@@ -594,6 +612,12 @@ export function ejecutarConciliacionDotacion(
       estadoRun,
       horasExcelTotalRbd: hrsExcelRbd,
       horasSaasRealTotalRbd: hrsSaasRbd,
+      calidadContractualExcel: obtenerCalidadPredominante(
+        t.filasExcel.map(f => ({ label: f.tipoContrato, horas: f.horas }))
+      ),
+      calidadContractualSaas: obtenerCalidadPredominante(
+        t.registrosSaasDocentes.map(r => ({ label: r.calidadJuridica || '', horas: r.horasContrato }))
+      ),
       filasExcel: t.filasExcel,
       registrosSaasDocentes: t.registrosSaasDocentes,
       registrosSaasAsistentes: sAsisRegs,

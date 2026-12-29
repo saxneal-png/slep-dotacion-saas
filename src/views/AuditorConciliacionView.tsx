@@ -959,6 +959,8 @@ export const AuditorConciliacionView: React.FC<AuditorConciliacionViewProps> = (
                       <th className="px-3 py-2.5">Nombre</th>
                       <th className="px-3 py-2.5">RBD / Colegio</th>
                       <th className="px-3 py-2.5">Financiamiento</th>
+                      <th className="px-3 py-2.5">Calidad Excel</th>
+                      <th className="px-3 py-2.5">Calidad SaaS</th>
                       <th className="px-3 py-2.5 text-right">Excel</th>
                       <th className="px-3 py-2.5 text-right">SaaS</th>
                       <th className="px-3 py-2.5 text-right">Delta</th>
@@ -995,6 +997,40 @@ export const AuditorConciliacionView: React.FC<AuditorConciliacionViewProps> = (
                             <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-semibold">
                               {ETIQUETAS_FINANCIAMIENTO[it.financiamiento]}
                             </span>
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {it.calidadContractualExcel ? (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                  /titular|indefinido/i.test(it.calidadContractualExcel)
+                                    ? 'bg-emerald-50 text-emerald-700'
+                                    : /contrata|plazo/i.test(it.calidadContractualExcel)
+                                    ? 'bg-amber-50 text-amber-800'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {it.calidadContractualExcel}
+                              </span>
+                            ) : (
+                              <span className="text-slate-300">—</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {it.calidadContractualSaas ? (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                                  /titular/i.test(it.calidadContractualSaas)
+                                    ? 'bg-blue-50 text-blue-700'
+                                    : /contrata/i.test(it.calidadContractualSaas)
+                                    ? 'bg-amber-50 text-amber-800'
+                                    : 'bg-purple-50 text-purple-700'
+                                }`}
+                              >
+                                {it.calidadContractualSaas}
+                              </span>
+                            ) : (
+                              <span className="text-slate-300">—</span>
+                            )}
                           </td>
                           <td className="px-3 py-2 text-right tabular-nums">{it.horasExcel}</td>
                           <td className="px-3 py-2 text-right tabular-nums font-semibold text-blue-700">
